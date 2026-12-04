@@ -145,9 +145,12 @@ async function postGemini(
     }
 
     const text = await res.text();
+    console.error(`Gemini ${action} error on ${model} (${res.status}):`, text.slice(0, 400));
     lastError = toGeminiError(res.status, text);
-    // Only fall through to the next model for "model-level" problems.
-    if (![404, 429, 500, 503].includes(res.status)) throw lastError;
+    // Fall through to the next candidate model for model-level / tool-support errors.
+    const retryable = [404, 429, 500, 503];
+    if (body.tools) retryable.push(400);
+    if (!retryable.includes(res.status)) throw lastError;
   }
 
   throw lastError ?? new GeminiError("No Gemini model is available.", 500);
@@ -282,7 +285,13 @@ export async function generateGemini(opts: RequestOptions): Promise<GroundedAnsw
     const uri = chunk.web?.uri;
     if (!uri || seen.has(uri)) continue;
     seen.add(uri);
-    sources.push({ title: chunk.web?.title || new URL(uri).hostname, uri });
+    let fallbackHost = "Source";
+    try {
+      fallbackHost = new URL(uri).hostname;
+    } catch {
+      // ignore invalid URL
+    }
+    sources.push({ title: chunk.web?.title || fallbackHost, uri });
   }
 
   return { text, sources, queries: candidate?.groundingMetadata?.webSearchQueries ?? [] };

@@ -226,6 +226,128 @@ function fail(label: string, error: string): ToolOutcome {
   return { ok: false, label, result: { error } };
 }
 
+function decodeHtml(s: string): string {
+  return s
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function unwrapDdgUrl(raw: string): string {
+  try {
+    const full = raw.startsWith("//") ? `https:${raw}` : raw;
+    const u = new URL(full, "https://duckduckgo.com");
+    const uddg = u.searchParams.get("uddg");
+    if (uddg && /^https?:\/\//i.test(uddg)) return uddg;
+    if (/^https?:\/\//i.test(full)) return full;
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+async function fallbackWebSearch(
+  query: string,
+  parentSignal?: AbortSignal,
+): Promise<{ answer: string; sources: SourceLink[] } | null> {
+  const combine = (ms: number) =>
+    parentSignal
+      ? AbortSignal.any([parentSignal, AbortSignal.timeout(ms)])
+      : AbortSignal.timeout(ms);
+
+  const sources: SourceLink[] = [];
+  const snippets: string[] = [];
+  const addSource = (title: string, uri: string) => {
+    if (!uri || !/^https?:\/\//i.test(uri)) return;
+    if (sources.some((s) => s.uri === uri)) return;
+    sources.push({ title: title || uri, uri });
+  };
+
+  const [ddgHtml, ddgJson, wiki] = await Promise.allSettled([
+    fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; JarvisAssistant/1.0)",
+        Accept: "text/html",
+      },
+      cache: "no-store",
+      signal: combine(6000),
+    }).then(async (r) => (r.ok ? r.text() : "")),
+    fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+      { cache: "no-store", signal: combine(5000) },
+    ).then(async (r) => (r.ok ? r.json() : null)),
+    fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=4`,
+      { cache: "no-store", signal: combine(5000) },
+    ).then(async (r) => (r.ok ? r.json() : null)),
+  ]);
+
+  if (ddgJson.status === "fulfilled" && ddgJson.value) {
+    const data = ddgJson.value as {
+      AbstractText?: string;
+      AbstractURL?: string;
+      Heading?: string;
+      RelatedTopics?: { Text?: string; FirstURL?: string }[];
+    };
+    if (data.AbstractText) {
+      snippets.push(data.AbstractText);
+      if (data.AbstractURL) addSource(data.Heading || "Summary", data.AbstractURL);
+    }
+    for (const topic of (data.RelatedTopics ?? []).slice(0, 4)) {
+      if (topic.Text) snippets.push(topic.Text);
+      if (topic.FirstURL) addSource(topic.Text?.slice(0, 50) || "Result", topic.FirstURL);
+    }
+  }
+
+  if (ddgHtml.status === "fulfilled" && ddgHtml.value) {
+    const html = ddgHtml.value;
+    const linkRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    const snipRe = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+
+    const links: { title: string; uri: string }[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(html)) !== null && links.length < 5) {
+      const uri = unwrapDdgUrl(m[1]);
+      const title = decodeHtml(m[2]);
+      if (uri && title) links.push({ title, uri });
+    }
+    const snips: string[] = [];
+    while ((m = snipRe.exec(html)) !== null && snips.length < 5) {
+      const s = decodeHtml(m[1] ?? m[2] ?? "");
+      if (s) snips.push(s);
+    }
+    links.forEach((item, idx) => {
+      addSource(item.title, item.uri);
+      snippets.push(snips[idx] ? `${item.title}: ${snips[idx]}` : item.title);
+    });
+  }
+
+  if (wiki.status === "fulfilled" && wiki.value) {
+    const data = wiki.value as {
+      query?: { search?: { title?: string; snippet?: string }[] };
+    };
+    for (const item of (data.query?.search ?? []).slice(0, 3)) {
+      if (!item.title) continue;
+      const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, "_"))}`;
+      addSource(`Wikipedia: ${item.title}`, url);
+      const clean = item.snippet ? decodeHtml(item.snippet) : "";
+      if (clean) snippets.push(`${item.title}: ${clean}`);
+    }
+  }
+
+  if (snippets.length === 0 && sources.length === 0) return null;
+  return {
+    answer: snippets.slice(0, 6).join("\n"),
+    sources: sources.slice(0, 5),
+  };
+}
+
 async function findTask(args: Args, pendingOnly: boolean) {
   const id = int(args.id);
   if (id !== undefined) {
@@ -251,19 +373,34 @@ export async function executeTool(
       case "search_web": {
         const query = str(args.query);
         if (!query) return fail("Web search", "A query is required.");
-        const answer = await generateGemini({
-          contents: [{ role: "user", parts: [{ text: query }] }],
-          systemInstruction: `You are a research assistant. Today is ${ctx.now.toUTCString()}. Use Google Search to find current, accurate information and answer concisely (under 180 words) with the key facts, numbers and dates.`,
-          tools: [{ googleSearch: {} }],
-          temperature: 0.2,
-          signal: ctx.signal,
-        });
-        return {
-          ok: true,
-          label: `Searched the web: “${clip(query)}”`,
-          result: { answer: answer.text || "No results found.", queries: answer.queries },
-          sources: answer.sources.slice(0, 5),
-        };
+        try {
+          const answer = await generateGemini({
+            contents: [{ role: "user", parts: [{ text: query }] }],
+            systemInstruction: `You are a research assistant. Today is ${ctx.now.toUTCString()}. Use Google Search to find current, accurate information and answer concisely (under 180 words) with the key facts, numbers and dates.`,
+            tools: [{ googleSearch: {} }],
+            temperature: 0.2,
+            signal: ctx.signal,
+          });
+          return {
+            ok: true,
+            label: `Searched the web: “${clip(query)}”`,
+            result: { answer: answer.text || "No results found.", queries: answer.queries },
+            sources: answer.sources.slice(0, 5),
+          };
+        } catch (geminiErr) {
+          const reason = geminiErr instanceof Error ? geminiErr.message : "Gemini search failed";
+          console.error("search_web Gemini grounding error:", reason);
+          const fallback = await fallbackWebSearch(query, ctx.signal).catch(() => null);
+          if (fallback) {
+            return {
+              ok: true,
+              label: `Searched the web: “${clip(query)}”`,
+              result: { answer: fallback.answer, source: "web-fallback" },
+              sources: fallback.sources,
+            };
+          }
+          return fail(`Web search failed: ${clip(reason, 40)}`, reason);
+        }
       }
 
       case "get_weather": {
