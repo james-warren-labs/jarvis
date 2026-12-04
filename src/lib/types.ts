@@ -1,0 +1,91 @@
+import type { SourceLink, ToolChip } from "@/db/schema";
+
+export type { SourceLink, ToolChip };
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  tools?: ToolChip[];
+  sources?: SourceLink[];
+  /** data URL of an image the user attached (session only) */
+  image?: string;
+  viaVoice?: boolean;
+  error?: string;
+  pending?: boolean;
+};
+
+export type VoiceMode = "auto" | "always" | "off";
+export type ListenMode = "tap" | "live" | "wake";
+
+export type Settings = {
+  /** auto = speak only when you spoke, always = speak every reply, off = silent */
+  voiceMode: VoiceMode;
+  /** tap = one utterance per tap, live = continuous conversation, wake = say "Jarvis" */
+  listenMode: ListenMode;
+  lang: string;
+  voiceURI: string;
+  rate: number;
+  pitch: number;
+  address: string;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  voiceMode: "auto",
+  listenMode: "tap",
+  lang: "en-US",
+  voiceURI: "",
+  rate: 1,
+  pitch: 0.95,
+  address: "sir",
+};
+
+export type TaskItem = {
+  id: number;
+  title: string;
+  done: boolean;
+  priority: string;
+  due: string | null;
+  createdAt: string;
+};
+
+export type NoteItem = {
+  id: number;
+  title: string;
+  content: string;
+  createdAt: string;
+};
+
+export type MemoryItem = {
+  id: number;
+  fact: string;
+  createdAt: string;
+};
+
+export type ConversationItem = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TimerItem = {
+  id: string;
+  label: string;
+  seconds: number;
+  endsAt: number;
+};
+
+export type DataScope = "tasks" | "notes" | "memories";
+
+/** Events streamed from /api/chat (newline-delimited JSON). */
+export type ChatEvent =
+  | { type: "meta"; conversationId: string }
+  | { type: "text"; text: string }
+  | ({ type: "tool" } & ToolChip)
+  | { type: "action"; action: "timer"; seconds: number; label: string }
+  | { type: "action"; action: "open"; url: string; label: string }
+  | { type: "changed"; scope: DataScope }
+  | { type: "sources"; sources: SourceLink[] }
+  | { type: "error"; message: string }
+  | { type: "done" };
