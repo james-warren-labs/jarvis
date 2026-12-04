@@ -1,5 +1,5 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 
 const globalForDb = globalThis as typeof globalThis & {
   __arenaNextJsPostgresqlPool?: Pool;
@@ -8,6 +8,48 @@ const globalForDb = globalThis as typeof globalThis & {
 let cachedPool: Pool | undefined;
 let cachedDb: NodePgDatabase | undefined;
 
+function resolveDatabaseUrl(): string | undefined {
+  return (
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.STORAGE_POSTGRES_URL ||
+    process.env.POSTGRES_PRISMA_URL ||
+    process.env.STORAGE_POSTGRES_PRISMA_URL ||
+    process.env.POSTGRES_URL_NON_POOLING ||
+    process.env.STORAGE_POSTGRES_URL_NON_POOLING
+  )?.trim();
+}
+
+function buildPoolConfig(rawUrl: string): PoolConfig {
+  try {
+    const parsed = new URL(rawUrl);
+    const sslmode = parsed.searchParams.get("sslmode");
+    const isSupabase =
+      parsed.hostname.endsWith("supabase.com") || parsed.hostname.endsWith("supabase.co");
+
+    if (sslmode === "disable") {
+      return { connectionString: rawUrl };
+    }
+
+    if (
+      sslmode === "require" ||
+      sslmode === "prefer" ||
+      sslmode === "allow" ||
+      (isSupabase && sslmode !== "verify-full")
+    ) {
+      parsed.searchParams.delete("sslmode");
+      return {
+        connectionString: parsed.toString(),
+        ssl: { rejectUnauthorized: false },
+      };
+    }
+  } catch {
+    // Fall back to raw connection string if URL parsing fails
+  }
+
+  return { connectionString: rawUrl };
+}
+
 export function getPool(): Pool {
   if (cachedPool) return cachedPool;
   if (globalForDb.__arenaNextJsPostgresqlPool) {
@@ -15,14 +57,12 @@ export function getPool(): Pool {
     return cachedPool;
   }
 
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = resolveDatabaseUrl();
   if (!databaseUrl) {
     throw new Error("DATABASE_URL is required");
   }
 
-  const created = new Pool({
-    connectionString: databaseUrl,
-  });
+  const created = new Pool(buildPoolConfig(databaseUrl));
 
   cachedPool = created;
   if (process.env.NODE_ENV !== "production") {
