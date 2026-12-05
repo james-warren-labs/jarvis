@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import { useSettings } from "@/hooks/useSettings";
 import { useTimers } from "@/hooks/useTimers";
-import { startMicLevelMonitor } from "@/lib/audioLevel";
 import { Recognizer, recognitionSupported } from "@/lib/recognizer";
 import { Speaker, SpeechChunker, chime, speechSupported } from "@/lib/speech";
 import type {
@@ -101,6 +100,7 @@ export default function Jarvis() {
   const speakerRef = useRef<Speaker | null>(null);
   const recognizerRef = useRef<Recognizer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const levelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const sessionRef = useRef<Session>("off");
   const awakeUntilRef = useRef(0);
@@ -191,12 +191,23 @@ export default function Jarvis() {
     speakerRef.current = speaker;
 
     const recognizer = new Recognizer({
-      onInterim: setInterim,
+      onInterim: (text) => {
+        setInterim(text);
+        if (text) {
+          setAudioLevel(Math.min(1, 0.35 + (text.length % 7) * 0.09));
+          if (levelTimerRef.current) clearTimeout(levelTimerRef.current);
+          levelTimerRef.current = setTimeout(() => setAudioLevel(0.12), 260);
+        }
+      },
       onFinal: (text) => voiceFinalRef.current(text),
-      onListening: setListening,
+      onListening: (active) => {
+        setListening(active);
+        setAudioLevel(active ? 0.12 : 0);
+      },
       onStopped: (reason) => {
         setSession("off");
         setListening(false);
+        setAudioLevel(0);
         setInterim("");
         if (reason) setNotice({ kind: "error", text: reason });
       },
@@ -230,29 +241,13 @@ export default function Jarvis() {
 
     return () => {
       clearTimeout(supportTimer);
+      if (levelTimerRef.current) clearTimeout(levelTimerRef.current);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       speaker.cancel();
       recognizer.stop();
       abortRef.current?.abort();
     };
   }, [resumeListening, setSession]);
-
-  useEffect(() => {
-    if (!listening) return;
-    let cancelled = false;
-    let stop = () => {};
-    void startMicLevelMonitor((lvl) => {
-      if (!cancelled) setAudioLevel(lvl);
-    }).then((fn) => {
-      if (cancelled) fn();
-      else stop = fn;
-    });
-    return () => {
-      cancelled = true;
-      stop();
-      setAudioLevel(0);
-    };
-  }, [listening]);
 
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
@@ -480,8 +475,8 @@ export default function Jarvis() {
       awakeUntilRef.current = 0;
       setNotice(null);
       setSession(mode);
-      chime("start");
       recognizer.start(mode === "once");
+      chime("start");
     },
     [setSession],
   );
