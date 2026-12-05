@@ -67,7 +67,8 @@ export class Recognizer {
     this.once = once;
     this.wantRunning = true;
     this.paused = false;
-    this.schedule(0);
+    this.clearTimer();
+    this.spawn();
   }
 
   stop() {
