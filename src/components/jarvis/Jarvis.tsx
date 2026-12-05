@@ -9,6 +9,7 @@ import {
   History as HistoryIcon,
   ListTodo,
   Mic,
+  Newspaper,
   PanelRight,
   Settings as SettingsIcon,
   StickyNote,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { useSettings } from "@/hooks/useSettings";
 import { useTimers } from "@/hooks/useTimers";
+import { startMicLevelMonitor } from "@/lib/audioLevel";
 import { Recognizer, recognitionSupported } from "@/lib/recognizer";
 import { Speaker, SpeechChunker, chime, speechSupported } from "@/lib/speech";
 import type {
@@ -34,9 +36,10 @@ import type {
 import { prepareImage, uid, type PreparedImage } from "@/lib/util";
 import { BootScreen } from "./BootScreen";
 import { ChatLog } from "./ChatLog";
-import { Composer } from "./Composer";
+import { Composer, type ComposerAttachment } from "./Composer";
 import { History } from "./History";
 import { HudWidgets } from "./HudWidgets";
+import { LockScreen } from "./LockScreen";
 import { Orb, type OrbState } from "./Orb";
 import { MemoryPanel, NotesPanel, TasksPanel, TimersPanel } from "./Panels";
 import { SettingsPanel } from "./SettingsPanel";
@@ -89,7 +92,11 @@ export default function Jarvis() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [image, setImage] = useState<PreparedImage | null>(null);
+  const [attachment, setAttachment] = useState<ComposerAttachment | null>(null);
   const [tokens, setTokens] = useState({ tasks: 0, notes: 0, memories: 0, history: 0 });
+  const [locked, setLocked] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
 
   const speakerRef = useRef<Speaker | null>(null);
   const recognizerRef = useRef<Recognizer | null>(null);
@@ -99,6 +106,7 @@ export default function Jarvis() {
   const awakeUntilRef = useRef(0);
   const conversationIdRef = useRef<string | null>(null);
   const imageRef = useRef<PreparedImage | null>(null);
+  const attachmentRef = useRef<ComposerAttachment | null>(null);
   const voiceFinalRef = useRef<(text: string) => void>(() => {});
 
   useEffect(() => {
@@ -109,6 +117,10 @@ export default function Jarvis() {
   useEffect(() => {
     imageRef.current = image;
   }, [image]);
+
+  useEffect(() => {
+    attachmentRef.current = attachment;
+  }, [attachment]);
 
   const setSession = useCallback((next: Session) => {
     sessionRef.current = next;
@@ -154,11 +166,19 @@ export default function Jarvis() {
 
   // ---- Setup ---------------------------------------------------------------
   useEffect(() => {
-    setSupport({ stt: recognitionSupported(), tts: speechSupported() });
+    const supportTimer = setTimeout(() => {
+      setSupport({ stt: recognitionSupported(), tts: speechSupported() });
+    }, 0);
 
     const speaker = new Speaker(() => {
       const s = settingsRef.current;
-      return { voiceURI: s.voiceURI, rate: s.rate, pitch: s.pitch, lang: s.lang };
+      return {
+        voiceURI: s.voiceURI,
+        rate: s.rate,
+        pitch: s.pitch,
+        lang: s.lang,
+        ttsEngine: s.ttsEngine,
+      };
     });
     speaker.onStart = () => {
       setSpeaking(true);
@@ -186,17 +206,53 @@ export default function Jarvis() {
 
     if (speechSupported()) window.speechSynthesis.getVoices();
 
+    fetch("/api/auth", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((json: { enabled?: boolean; unlocked?: boolean }) => {
+        if (json.enabled && !json.unlocked) setLocked(true);
+      })
+      .catch(() => {});
+
     fetch("/api/status", { cache: "no-store" })
       .then((r) => r.json())
       .then((json: { geminiConfigured: boolean; model: string }) => setApiStatus(json))
       .catch(() => setApiStatus(null));
 
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void> });
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+
     return () => {
+      clearTimeout(supportTimer);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       speaker.cancel();
       recognizer.stop();
       abortRef.current?.abort();
     };
   }, [resumeListening, setSession]);
+
+  useEffect(() => {
+    if (!listening) return;
+    let cancelled = false;
+    let stop = () => {};
+    void startMicLevelMonitor((lvl) => {
+      if (!cancelled) setAudioLevel(lvl);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else stop = fn;
+    });
+    return () => {
+      cancelled = true;
+      stop();
+      setAudioLevel(0);
+    };
+  }, [listening]);
 
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
@@ -223,12 +279,14 @@ export default function Jarvis() {
     async (rawText: string, opts: { viaVoice?: boolean } = {}) => {
       const text = rawText.trim();
       const attached = imageRef.current;
-      if ((!text && !attached) || busyRef.current) return;
+      const fileAtt = attachmentRef.current;
+      if ((!text && !attached && !fileAtt) || busyRef.current) return;
 
       const s = settingsRef.current;
       const viaVoice = Boolean(opts.viaVoice);
       const shouldSpeak =
-        speechSupported() && (s.voiceMode === "always" || (s.voiceMode === "auto" && viaVoice));
+        (speechSupported() || s.ttsEngine === "neural") &&
+        (s.voiceMode === "always" || (s.voiceMode === "auto" && viaVoice));
 
       if (!viaVoice && sessionRef.current === "once") {
         recognizerRef.current?.stop();
@@ -239,11 +297,19 @@ export default function Jarvis() {
       setThinking(true);
       setNotice(null);
       setImage(null);
+      setAttachment(null);
 
       const botId = uid();
       setMessages((prev) => [
         ...prev,
-        { id: uid(), role: "user", content: text, image: attached?.dataUrl, viaVoice },
+        {
+          id: uid(),
+          role: "user",
+          content: text,
+          image: attached?.dataUrl,
+          attachment: fileAtt ? { name: fileAtt.name, kind: fileAtt.kind } : undefined,
+          viaVoice,
+        },
         { id: botId, role: "assistant", content: "", pending: true },
       ]);
 
@@ -284,7 +350,7 @@ export default function Jarvis() {
             break;
           case "action":
             if (ev.action === "timer") {
-              addTimer(ev.seconds, ev.label);
+              addTimer(ev.seconds, ev.label, ev.id, ev.endsAt);
               setTab("timers");
               if (typeof Notification !== "undefined" && Notification.permission === "default") {
                 void Notification.requestPermission();
@@ -318,6 +384,14 @@ export default function Jarvis() {
             message: text,
             conversationId: conversationIdRef.current,
             image: attached ? { mimeType: attached.mimeType, data: attached.data } : null,
+            attachment: fileAtt
+              ? {
+                  name: fileAtt.name,
+                  mimeType: fileAtt.mimeType,
+                  data: fileAtt.data,
+                  text: fileAtt.text,
+                }
+              : null,
             context: {
               timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
               lang: s.lang,
@@ -529,6 +603,7 @@ export default function Jarvis() {
     setConversationId(null);
     conversationIdRef.current = null;
     setImage(null);
+    setAttachment(null);
     setHistoryOpen(false);
   }, [interrupt]);
 
@@ -574,13 +649,108 @@ export default function Jarvis() {
     bump("history");
   }, [bump, newChat]);
 
-  const pickImage = useCallback(async (file: File) => {
+  const pickFile = useCallback(async (file: File) => {
     try {
-      setImage(await prepareImage(file));
+      if (file.type.startsWith("image/")) {
+        setImage(await prepareImage(file));
+        return;
+      }
+
+      if (file.type === "application/pdf") {
+        if (file.size > 3 * 1024 * 1024) {
+          setNotice({ kind: "error", text: "PDF files must be 3 MB or smaller." });
+          return;
+        }
+        const buf = await file.arrayBuffer();
+        let binary = "";
+        const bytes = new Uint8Array(buf);
+        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+        setAttachment({
+          name: file.name,
+          kind: "pdf",
+          mimeType: "application/pdf",
+          data: btoa(binary),
+        });
+        return;
+      }
+
+      if (file.size > 200 * 1024) {
+        setNotice({ kind: "error", text: "Text files must be 200 KB or smaller." });
+        return;
+      }
+      const text = await file.text();
+      setAttachment({
+        name: file.name,
+        kind: "text",
+        mimeType: file.type || "text/plain",
+        text: text.slice(0, 30000),
+      });
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not read that image." });
+      setNotice({
+        kind: "error",
+        text: error instanceof Error ? error.message : "Could not read that file.",
+      });
     }
   }, []);
+
+  const blobToBase64 = (blob: Blob) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        resolve(res.split(",")[1] || "");
+      };
+      reader.onerror = () => reject(new Error("Could not read recording."));
+      reader.readAsDataURL(blob);
+    });
+
+  const saveVoiceMemo = useCallback(
+    async (blob: Blob) => {
+      try {
+        const data = await blobToBase64(blob);
+        const res = await fetch("/api/voice-memo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mimeType: blob.type || "audio/webm", data }),
+        });
+        const json = (await res.json()) as { note?: { title: string }; error?: string };
+        if (!res.ok) throw new Error(json.error || "Failed to transcribe voice memo.");
+        bump("notes");
+        setTab("notes");
+        setPanelOpen(true);
+        setNotice({ kind: "info", text: `Saved voice memo to Notes: ${json.note?.title ?? "Memo"}` });
+      } catch (error) {
+        setNotice({
+          kind: "error",
+          text: error instanceof Error ? error.message : "Could not save voice memo.",
+        });
+      }
+    },
+    [bump],
+  );
+
+  const attachVoiceMemo = useCallback(async (blob: Blob) => {
+    try {
+      const data = await blobToBase64(blob);
+      setAttachment({
+        name: `voice-memo-${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.webm`,
+        kind: "audio",
+        mimeType: blob.type || "audio/webm",
+        data,
+      });
+    } catch (error) {
+      setNotice({
+        kind: "error",
+        text: error instanceof Error ? error.message : "Could not attach voice memo.",
+      });
+    }
+  }, []);
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    setInstallPrompt(null);
+  }, [installPrompt]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -626,7 +796,10 @@ export default function Jarvis() {
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden">
-      {!booted && <BootScreen onStart={boot} micSupported={support.stt} ttsSupported={support.tts} />}
+      {locked && <LockScreen onUnlocked={() => setLocked(false)} />}
+      {!locked && !booted && (
+        <BootScreen onStart={boot} micSupported={support.stt} ttsSupported={support.tts} />
+      )}
 
       {/* Header */}
       <header className="z-10 flex h-14 shrink-0 items-center gap-2 border-b border-cyan-400/15 bg-black/35 px-3 backdrop-blur sm:px-4">
@@ -667,6 +840,16 @@ export default function Jarvis() {
         </span>
 
         <div className="ml-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void send("Give me my daily briefing")}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-cyan-400/20 px-2.5 text-xs text-cyan-100 transition hover:bg-cyan-400/10 disabled:opacity-40"
+            title="Get your daily briefing (weather, tasks, timers & news)"
+          >
+            <Newspaper className="h-4 w-4 text-cyan-300" />
+            <span className="hidden sm:inline">Briefing</span>
+          </button>
           <button
             type="button"
             onClick={() => update({ voiceMode: voiceModeNext[settings.voiceMode] })}
@@ -761,7 +944,7 @@ export default function Jarvis() {
         <main className="flex min-w-0 flex-1 flex-col">
           <section className="flex shrink-0 flex-col items-center px-4 pt-3">
             <div className={`transition-all duration-500 ${compact ? "w-24 sm:w-28" : "w-44 sm:w-56"}`}>
-              <Orb state={orbState} onClick={onOrbClick} label={orbHint} />
+              <Orb state={orbState} onClick={onOrbClick} label={orbHint} audioLevel={audioLevel} />
             </div>
             <p className="font-hud mt-2 text-[11px] uppercase text-cyan-300/80">{statusLabel}</p>
             <p className="mt-0.5 hidden text-[11px] text-cyan-200/40 sm:block">{orbHint}</p>
@@ -807,11 +990,15 @@ export default function Jarvis() {
             micActive={session !== "off"}
             micSupported={support.stt}
             image={image?.dataUrl ?? null}
+            attachment={attachment}
             onSend={(text) => void send(text)}
             onStop={interrupt}
             onMic={onOrbClick}
-            onPickImage={(file) => void pickImage(file)}
+            onPickFile={(file) => void pickFile(file)}
             onClearImage={() => setImage(null)}
+            onClearAttachment={() => setAttachment(null)}
+            onSaveVoiceMemo={saveVoiceMemo}
+            onAttachVoiceMemo={attachVoiceMemo}
           />
         </main>
 
@@ -856,7 +1043,14 @@ export default function Jarvis() {
             )}
             {tab === "memory" && <MemoryPanel token={tokens.memories} />}
             {tab === "settings" && (
-              <SettingsPanel settings={settings} update={update} onTestVoice={testVoice} onClearHistory={() => void clearHistory()} />
+              <SettingsPanel
+                settings={settings}
+                update={update}
+                onTestVoice={testVoice}
+                onClearHistory={() => void clearHistory()}
+                canInstallApp={Boolean(installPrompt)}
+                onInstallApp={() => void handleInstallApp()}
+              />
             )}
           </div>
         </aside>

@@ -17,9 +17,12 @@ export function HudWidgets() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    setNow(new Date());
+    const tick = setTimeout(() => setNow(new Date()), 0);
     const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(tick);
+      clearInterval(id);
+    };
   }, []);
 
   const load = useCallback(async (p: Place) => {
@@ -45,12 +48,15 @@ export function HudWidgets() {
   }, []);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(GEO_KEY);
-      if (raw) void load(JSON.parse(raw) as Place);
-    } catch {
-      // ignore
-    }
+    const id = setTimeout(() => {
+      try {
+        const raw = localStorage.getItem(GEO_KEY);
+        if (raw) void load(JSON.parse(raw) as Place);
+      } catch {
+        // ignore
+      }
+    }, 0);
+    return () => clearTimeout(id);
   }, [load]);
 
   useEffect(() => {

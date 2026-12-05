@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Play, Trash2 } from "lucide-react";
+import { Download, Play, Trash2 } from "lucide-react";
 import { speechSupported } from "@/lib/speech";
-import type { Settings, VoiceMode } from "@/lib/types";
+import type { Settings, TtsEngine, VoiceMode } from "@/lib/types";
 
 const LANGUAGES: { code: string; label: string }[] = [
   { code: "en-US", label: "English (US)" },
@@ -51,9 +51,23 @@ type Props = {
   update: (patch: Partial<Settings>) => void;
   onTestVoice: () => void;
   onClearHistory: () => void;
+  canInstallApp?: boolean;
+  onInstallApp?: () => void;
 };
 
-export function SettingsPanel({ settings, update, onTestVoice, onClearHistory }: Props) {
+const TTS_ENGINES: { id: TtsEngine; label: string; hint: string }[] = [
+  { id: "browser", label: "Browser (Instant)", hint: "Zero-latency built-in speech synthesis" },
+  { id: "neural", label: "Gemini Neural TTS", hint: "Studio voice via /api/tts with automatic browser fallback" },
+];
+
+export function SettingsPanel({
+  settings,
+  update,
+  onTestVoice,
+  onClearHistory,
+  canInstallApp,
+  onInstallApp,
+}: Props) {
   const voices = useVoices();
 
   const visibleVoices = useMemo(() => {
@@ -80,6 +94,27 @@ export function SettingsPanel({ settings, update, onTestVoice, onClearHistory }:
             >
               <span className="block font-medium">{m.label}</span>
               <span className="block text-xs text-cyan-200/50">{m.hint}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <h3 className="font-hud text-[10px] uppercase text-cyan-300/60">Speech engine</h3>
+        <div className="mt-2 grid gap-1.5">
+          {TTS_ENGINES.map((eng) => (
+            <button
+              key={eng.id}
+              type="button"
+              onClick={() => update({ ttsEngine: eng.id })}
+              className={`rounded-lg border px-3 py-2 text-left transition ${
+                (settings.ttsEngine ?? "browser") === eng.id
+                  ? "border-cyan-300/60 bg-cyan-400/15 text-cyan-50"
+                  : "border-cyan-400/15 bg-black/20 text-cyan-100/70 hover:border-cyan-400/40"
+              }`}
+            >
+              <span className="block font-medium">{eng.label}</span>
+              <span className="block text-xs text-cyan-200/50">{eng.hint}</span>
             </button>
           ))}
         </div>
@@ -177,6 +212,15 @@ export function SettingsPanel({ settings, update, onTestVoice, onClearHistory }:
       </section>
 
       <section className="space-y-2 border-t border-cyan-400/10 pt-4">
+        {canInstallApp && onInstallApp && (
+          <button
+            type="button"
+            onClick={onInstallApp}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-cyan-400/35 bg-cyan-400/10 py-2 text-cyan-100 transition hover:bg-cyan-400/20"
+          >
+            <Download className="h-4 w-4" /> Install JARVIS App
+          </button>
+        )}
         <button
           type="button"
           onClick={onClearHistory}

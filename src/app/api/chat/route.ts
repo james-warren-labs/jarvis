@@ -25,6 +25,12 @@ type ChatBody = {
   message?: string;
   conversationId?: string | null;
   image?: { mimeType?: string; data?: string } | null;
+  attachment?: {
+    name?: string;
+    mimeType?: string;
+    data?: string;
+    text?: string;
+  } | null;
   context?: {
     timeZone?: string;
     lang?: string;
@@ -63,7 +69,18 @@ export async function POST(req: Request) {
       ? { mimeType: body.image.mimeType, data: body.image.data }
       : null;
 
-  if (!text && !image) {
+  const att = body.attachment;
+  const attName = (att?.name ?? "file").slice(0, 120);
+  const binaryAttachment =
+    att?.data &&
+    att?.mimeType &&
+    (att.mimeType === "application/pdf" || att.mimeType.startsWith("audio/"))
+      ? { mimeType: att.mimeType, data: att.data }
+      : null;
+  const textAttachment =
+    att?.text && att.text.trim().length > 0 ? att.text.slice(0, 30000) : null;
+
+  if (!text && !image && !binaryAttachment && !textAttachment) {
     return Response.json({ error: "Say something first." }, { status: 400 });
   }
 
@@ -114,7 +131,13 @@ export async function POST(req: Request) {
         }));
       while (history.length && history[0].role !== "user") history.shift();
     } else {
-      const title = text ? (text.length > 60 ? `${text.slice(0, 59)}…` : text) : "Image question";
+      const title = text
+        ? text.length > 60
+          ? `${text.slice(0, 59)}…`
+          : text
+        : image
+          ? "Image question"
+          : `File: ${attName.slice(0, 50)}`;
       const [created] = await db.insert(conversations).values({ title }).returning();
       conversationId = created.id;
     }
@@ -122,8 +145,12 @@ export async function POST(req: Request) {
     await db.insert(messages).values({
       conversationId,
       role: "user",
-      content: text || "(image)",
-      meta: { viaVoice, hadImage: Boolean(image) },
+      content: text || (image ? "(image)" : `(attached: ${attName})`),
+      meta: {
+        viaVoice,
+        hadImage: Boolean(image),
+        hadAttachment: Boolean(binaryAttachment || textAttachment),
+      },
     });
   } catch (error) {
     console.error("chat: database error", error);
@@ -149,7 +176,16 @@ export async function POST(req: Request) {
 
   const userParts: GeminiPart[] = [];
   if (image) userParts.push({ inlineData: image });
-  userParts.push({ text: text || "Describe this image and tell me what's important about it." });
+  if (binaryAttachment) userParts.push({ inlineData: binaryAttachment });
+  const defaultPrompt = image
+    ? "Describe this image and tell me what's important about it."
+    : binaryAttachment?.mimeType.startsWith("audio/")
+      ? "Transcribe this voice recording cleanly and respond to or summarize what was said."
+      : "Summarize this file and highlight the key points.";
+  const promptBody = textAttachment
+    ? `[Attached file: ${attName}]\n${textAttachment}\n\n${text || "Summarize this file and highlight the key points."}`
+    : text || defaultPrompt;
+  userParts.push({ text: promptBody });
   const contents: GeminiContent[] = [...history, { role: "user", parts: userParts }];
 
   // ---- Streaming response -----------------------------------------------------

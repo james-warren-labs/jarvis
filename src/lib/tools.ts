@@ -1,12 +1,14 @@
-import { and, asc, desc, eq, ilike } from "drizzle-orm";
-import { db } from "@/db";
-import { memories, notes, tasks, type SourceLink } from "@/db/schema";
+import { and, asc, desc, eq, gt, ilike } from "drizzle-orm";
+import { db, ensureTimersTable } from "@/db";
+import { memories, notes, tasks, timers, type SourceLink } from "@/db/schema";
 import { evaluate } from "@/lib/calc";
+import { convertCurrency, convertUnit } from "@/lib/convert";
 import { generateGemini } from "@/lib/gemini";
 import { fetchWeather } from "@/lib/weather";
+import { readWebPage } from "@/lib/webReader";
 
 export type ClientAction =
-  | { action: "timer"; seconds: number; label: string }
+  | { action: "timer"; id?: string; seconds: number; label: string; endsAt?: number }
   | { action: "open"; url: string; label: string };
 
 export type ToolContext = {
@@ -195,6 +197,57 @@ export const FUNCTION_DECLARATIONS = [
       required: ["id"],
     },
   },
+  {
+    name: "read_url",
+    description:
+      "Fetch and read the main text of a public webpage or article URL so you can summarize or answer questions about it.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Public http/https URL to read." },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    name: "convert_currency",
+    description: "Convert an amount from one currency to another using live exchange rates.",
+    parameters: {
+      type: "object",
+      properties: {
+        amount: { type: "number", description: "Amount to convert." },
+        from: { type: "string", description: '3-letter currency code, e.g. "USD".' },
+        to: { type: "string", description: '3-letter currency code, e.g. "INR".' },
+      },
+      required: ["amount", "from", "to"],
+    },
+  },
+  {
+    name: "convert_unit",
+    description:
+      "Convert between physical/data/time units (length, mass, temperature, volume, speed, area, data, time).",
+    parameters: {
+      type: "object",
+      properties: {
+        value: { type: "number", description: "Numeric value to convert." },
+        from: { type: "string", description: 'Source unit, e.g. "km", "lb", "c", "gb".' },
+        to: { type: "string", description: 'Target unit, e.g. "mi", "kg", "f", "mb".' },
+      },
+      required: ["value", "from", "to"],
+    },
+  },
+  {
+    name: "get_daily_briefing",
+    description:
+      "Gather a daily briefing combining current weather (if location is known), pending tasks, active timers, and top news headlines.",
+    parameters: {
+      type: "object",
+      properties: {
+        location: { type: "string", description: "Optional city for weather in the briefing." },
+        topic: { type: "string", description: "Optional news focus, e.g. technology or India." },
+      },
+    },
+  },
 ];
 
 type Args = Record<string, unknown>;
@@ -216,6 +269,11 @@ function validTimeZone(tz: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function num(value: unknown): number | undefined {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : undefined;
 }
 
 function clip(text: string, max = 48): string {
@@ -543,11 +601,20 @@ export async function executeTool(
         if (seconds === undefined || seconds < 1) return fail("Timer", "A positive number of seconds is required.");
         const clamped = Math.min(seconds, 172800);
         const label = str(args.label) || "Timer";
+        const endsAt = new Date(Date.now() + clamped * 1000);
+        let id: string | undefined;
+        try {
+          await ensureTimersTable();
+          const [row] = await db.insert(timers).values({ label, seconds: clamped, endsAt }).returning();
+          id = row.id;
+        } catch {
+          // fall back to client-only timer if DB insert fails
+        }
         return {
           ok: true,
           label: `Timer set: ${clip(label, 30)} (${formatDuration(clamped)})`,
-          result: { started: true, seconds: clamped, label },
-          action: { action: "timer", seconds: clamped, label },
+          result: { started: true, id, seconds: clamped, label, endsAt: endsAt.toISOString() },
+          action: { action: "timer", id, seconds: clamped, label, endsAt: endsAt.getTime() },
         };
       }
 
@@ -592,6 +659,89 @@ export async function executeTool(
           label: `Forgot: ${clip(rows[0].fact)}`,
           result: { forgotten: rows[0].fact },
           changed: "memories",
+        };
+      }
+
+      case "read_url": {
+        const url = str(args.url);
+        if (!url) return fail("Read webpage", "A URL is required.");
+        const page = await readWebPage(url, ctx.signal);
+        return {
+          ok: true,
+          label: `Read page: ${clip(page.title, 40)}`,
+          result: { ...page },
+          sources: [{ title: page.title, uri: page.url }],
+        };
+      }
+
+      case "convert_currency": {
+        const amount = num(args.amount);
+        const from = str(args.from);
+        const to = str(args.to);
+        if (amount === undefined || !from || !to) {
+          return fail("Currency", "Amount, from currency, and to currency are required.");
+        }
+        const conv = await convertCurrency(amount, from, to, ctx.signal);
+        return {
+          ok: true,
+          label: `Converted ${conv.amount} ${conv.from} → ${conv.result} ${conv.to}`,
+          result: conv,
+        };
+      }
+
+      case "convert_unit": {
+        const value = num(args.value);
+        const from = str(args.from);
+        const to = str(args.to);
+        if (value === undefined || !from || !to) {
+          return fail("Unit converter", "Value, source unit, and target unit are required.");
+        }
+        const conv = convertUnit(value, from, to);
+        return {
+          ok: true,
+          label: `Converted ${value} ${conv.from} → ${conv.value} ${conv.to}`,
+          result: conv,
+        };
+      }
+
+      case "get_daily_briefing": {
+        const location = str(args.location);
+        const topic = str(args.topic) || "top world and technology news today";
+        const [pendingTasks, activeTimers, weatherResult, newsOutcome] = await Promise.allSettled([
+          db
+            .select()
+            .from(tasks)
+            .where(eq(tasks.done, false))
+            .orderBy(desc(tasks.createdAt))
+            .limit(15),
+          ensureTimersTable().then(() =>
+            db.select().from(timers).where(gt(timers.endsAt, new Date())).orderBy(asc(timers.endsAt)).limit(10),
+          ),
+          location ? fetchWeather({ query: location }) : Promise.resolve(null),
+          executeTool("search_web", { query: topic }, ctx),
+        ]);
+
+        const taskList = pendingTasks.status === "fulfilled" ? pendingTasks.value : [];
+        const timerList = activeTimers.status === "fulfilled" ? activeTimers.value : [];
+        const weather = weatherResult.status === "fulfilled" ? weatherResult.value : null;
+        const news =
+          newsOutcome.status === "fulfilled" && newsOutcome.value.ok ? newsOutcome.value : null;
+
+        return {
+          ok: true,
+          label: "Compiled daily briefing",
+          result: {
+            localTime: new Intl.DateTimeFormat("en-US", {
+              timeZone: ctx.timeZone,
+              dateStyle: "full",
+              timeStyle: "short",
+            }).format(ctx.now),
+            weather,
+            pendingTasks: taskList.map((t) => ({ id: t.id, title: t.title, priority: t.priority, due: t.due })),
+            activeTimers: timerList.map((t) => ({ label: t.label, endsAt: t.endsAt.toISOString() })),
+            headlines: news ? news.result : null,
+          },
+          sources: news?.sources?.slice(0, 4),
         };
       }
 

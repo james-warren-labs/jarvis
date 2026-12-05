@@ -104,7 +104,13 @@ function splitForUtterances(text: string, max = 220): string[] {
   return pieces;
 }
 
-export type SpeakerOptions = { voiceURI: string; rate: number; pitch: number; lang: string };
+export type SpeakerOptions = {
+  voiceURI: string;
+  rate: number;
+  pitch: number;
+  lang: string;
+  ttsEngine?: "browser" | "neural";
+};
 
 export function speechSupported(): boolean {
   return typeof window !== "undefined" && "speechSynthesis" in window;
@@ -158,6 +164,8 @@ export class Speaker {
   private streamDone = true;
   private generation = 0;
   private current: SpeechSynthesisUtterance | null = null;
+  private currentAudio: HTMLAudioElement | null = null;
+  private currentAbort: AbortController | null = null;
 
   constructor(private getOptions: () => SpeakerOptions) {}
 
@@ -177,10 +185,15 @@ export class Speaker {
   }
 
   enqueue(text: string) {
-    if (!speechSupported()) return;
+    const opts = this.getOptions();
+    if (!speechSupported() && opts.ttsEngine !== "neural") return;
     const clean = cleanForSpeech(text);
     if (!clean) return;
-    this.queue.push(...splitForUtterances(clean));
+    if (opts.ttsEngine === "neural") {
+      this.queue.push(clean);
+    } else {
+      this.queue.push(...splitForUtterances(clean));
+    }
     this.pump();
   }
 
@@ -190,6 +203,13 @@ export class Speaker {
     this.busy = false;
     this.streamDone = true;
     this.current = null;
+    this.currentAbort?.abort();
+    this.currentAbort = null;
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      if (this.currentAudio.src.startsWith("blob:")) URL.revokeObjectURL(this.currentAudio.src);
+      this.currentAudio = null;
+    }
     if (speechSupported()) window.speechSynthesis.cancel();
   }
 
@@ -198,8 +218,76 @@ export class Speaker {
     const next = this.queue.shift();
     if (!next) return;
 
-    const synth = window.speechSynthesis;
     const opts = this.getOptions();
+    const gen = this.generation;
+
+    if (opts.ttsEngine === "neural") {
+      this.busy = true;
+      this.onStart?.();
+      void this.speakNeural(next, opts, gen);
+      return;
+    }
+
+    this.speakBrowser(next, opts, gen);
+  }
+
+  private async speakNeural(text: string, opts: SpeakerOptions, gen: number) {
+    const ac = new AbortController();
+    this.currentAbort = ac;
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+        signal: ac.signal,
+      });
+      if (gen !== this.generation) return;
+      if (!res.ok) throw new Error("Neural TTS failed");
+      const blob = await res.blob();
+      if (gen !== this.generation) return;
+
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.playbackRate = Math.max(0.75, Math.min(1.5, opts.rate));
+      this.currentAudio = audio;
+
+      const done = () => {
+        if (gen !== this.generation) return;
+        URL.revokeObjectURL(url);
+        this.currentAudio = null;
+        this.currentAbort = null;
+        this.busy = false;
+        if (this.queue.length > 0) this.pump();
+        else this.checkIdle();
+      };
+      audio.onended = done;
+      audio.onerror = done;
+      await audio.play();
+    } catch {
+      if (gen !== this.generation || ac.signal.aborted) return;
+      this.currentAbort = null;
+      this.busy = false;
+      // Seamless fallback to browser speechSynthesis
+      if (speechSupported()) {
+        const parts = splitForUtterances(text);
+        if (parts.length > 0) {
+          this.queue.unshift(...parts.slice(1));
+          this.speakBrowser(parts[0], opts, gen);
+          return;
+        }
+      }
+      if (this.queue.length > 0) this.pump();
+      else this.checkIdle();
+    }
+  }
+
+  private speakBrowser(next: string, opts: SpeakerOptions, gen: number) {
+    if (!speechSupported()) {
+      this.busy = false;
+      this.checkIdle();
+      return;
+    }
+    const synth = window.speechSynthesis;
     const utterance = new SpeechSynthesisUtterance(next);
     const voice = pickVoice(opts.voiceURI, opts.lang);
     if (voice) {
@@ -211,7 +299,6 @@ export class Speaker {
     utterance.rate = opts.rate;
     utterance.pitch = opts.pitch;
 
-    const gen = this.generation;
     const finish = () => {
       if (gen !== this.generation) return;
       this.busy = false;

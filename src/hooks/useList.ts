@@ -21,7 +21,10 @@ export function useList<T>(url: string, field: string, token: number) {
   }, [url, field]);
 
   useEffect(() => {
-    void reload();
+    const id = setTimeout(() => {
+      void reload();
+    }, 0);
+    return () => clearTimeout(id);
   }, [reload, token]);
 
   return { items, setItems, loading, reload };
