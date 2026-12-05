@@ -85,3 +85,26 @@ export const db: NodePgDatabase = new Proxy({} as NodePgDatabase, {
     return typeof value === "function" ? value.bind(instance) : value;
   },
 });
+
+let timersReady: Promise<void> | null = null;
+
+export async function ensureTimersTable(): Promise<void> {
+  if (!timersReady) {
+    timersReady = getPool()
+      .query(
+        `CREATE TABLE IF NOT EXISTS timers (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+          label text DEFAULT 'Timer' NOT NULL,
+          seconds integer NOT NULL,
+          ends_at timestamp with time zone NOT NULL,
+          created_at timestamp with time zone DEFAULT now() NOT NULL
+        )`,
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        timersReady = null;
+        throw err;
+      });
+  }
+  return timersReady;
+}

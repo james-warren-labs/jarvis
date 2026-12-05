@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  ArrowLeftRight,
   Brain,
   Calculator,
   Check,
@@ -11,9 +12,11 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileText,
   Globe,
   ListTodo,
   Mic,
+  Newspaper,
   StickyNote,
   Timer,
   TriangleAlert,
@@ -23,13 +26,13 @@ import {
 import type { ChatMessage, ToolChip } from "@/lib/types";
 
 const SUGGESTIONS = [
+  "Give me my daily briefing",
   "What's the weather in Tokyo right now?",
-  "Give me the latest news about AI",
+  "Convert 250 USD to INR",
   "Add a task: call the dentist tomorrow",
   "Set a timer for 10 minutes",
+  "Give me the latest news about AI",
   "Open YouTube and search for lo-fi music",
-  "Explain black holes like I'm twelve",
-  "What can you do?",
   "Translate “good morning, how are you?” to Hindi, Spanish and French",
 ];
 
@@ -37,6 +40,7 @@ function toolIcon(name: string) {
   const cls = "h-3 w-3 shrink-0";
   switch (name) {
     case "search_web":
+    case "read_url":
       return <Globe className={cls} />;
     case "get_weather":
       return <CloudSun className={cls} />;
@@ -44,6 +48,11 @@ function toolIcon(name: string) {
       return <Clock className={cls} />;
     case "calculate":
       return <Calculator className={cls} />;
+    case "convert_currency":
+    case "convert_unit":
+      return <ArrowLeftRight className={cls} />;
+    case "get_daily_briefing":
+      return <Newspaper className={cls} />;
     case "add_task":
     case "list_tasks":
     case "complete_task":
@@ -106,6 +115,12 @@ function Bubble({
           {message.image && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={message.image} alt="Attachment" className="mb-2 max-h-52 rounded-lg border border-cyan-400/20 object-cover" />
+          )}
+          {message.attachment && (
+            <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-md border border-cyan-400/25 bg-black/25 px-2 py-1 text-xs text-cyan-200">
+              <FileText className="h-3.5 w-3.5" />
+              {message.attachment.name}
+            </p>
           )}
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
           {message.viaVoice && (

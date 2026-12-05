@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BellOff, Check, Plus, Trash2, X } from "lucide-react";
+import { BellOff, Check, Download, Plus, Trash2, X } from "lucide-react";
 import { useList } from "@/hooks/useList";
 import type { MemoryItem, NoteItem, TaskItem, TimerItem } from "@/lib/types";
 import { formatCountdown, timeAgo } from "@/lib/util";
@@ -145,6 +145,20 @@ export function NotesPanel({ token }: { token: number }) {
     await fetch(`/api/notes/${note.id}`, { method: "DELETE" });
   };
 
+  const exportNotes = () => {
+    if (items.length === 0) return;
+    const md = items
+      .map((n) => `## ${n.title}\n\n${n.content}\n\n_${new Date(n.createdAt).toLocaleString()}_\n`)
+      .join("\n---\n\n");
+    const blob = new Blob([`# JARVIS Notes\n\n${md}`], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "jarvis-notes.md";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <form
@@ -161,13 +175,26 @@ export function NotesPanel({ token }: { token: number }) {
           placeholder="Jot something down…"
           className="hud-input w-full resize-none rounded-lg px-3 py-2 text-sm"
         />
-        <button
-          type="submit"
-          disabled={!content.trim()}
-          className="w-full rounded-lg bg-cyan-400 py-2 text-sm font-medium text-slate-950 transition hover:bg-cyan-300 disabled:opacity-40"
-        >
-          Save note
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            disabled={!content.trim()}
+            className="flex-1 rounded-lg bg-cyan-400 py-2 text-sm font-medium text-slate-950 transition hover:bg-cyan-300 disabled:opacity-40"
+          >
+            Save note
+          </button>
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={exportNotes}
+              className="grid w-10 place-items-center rounded-lg border border-cyan-400/25 bg-cyan-400/10 text-cyan-100 transition hover:bg-cyan-400/20"
+              aria-label="Export notes as Markdown"
+              title="Export notes (.md)"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </form>
       <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3">
         {!loading && items.length === 0 && <Empty>No notes yet. Say “take a note…”</Empty>}

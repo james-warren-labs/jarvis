@@ -9,34 +9,31 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
 ## Features
 
 ### Voice & HUD Interface
-- **Interactive Reactive Orb** (`src/components/jarvis/Orb.tsx`): Visualizes `idle`, `listening`, `thinking`, and `speaking` states with animated rings, frequency bars, and Web Audio API sound chimes (`boot`, `start`, `stop`, `alarm`).
+- **Interactive Mic-Reactive Orb** (`src/components/jarvis/Orb.tsx`, `src/lib/audioLevel.ts`): Visualizes `idle`, `listening` (with live Web Audio mic amplitude scaling), `thinking`, and `speaking` states plus Web Audio API sound chimes (`boot`, `start`, `stop`, `alarm`).
 - **3 Listening Modes** (`src/lib/recognizer.ts`):
   - **Tap**: Tap the orb, speak one utterance, and receive a reply.
   - **Live**: Continuous back-and-forth conversation (automatically pauses listening while speaking and resumes afterward).
   - **Wake word**: Always listening for `"Hey Jarvis"` / `"Jarvis"`.
-- **3 Voice Reply Modes** (`src/lib/speech.ts`):
-  - **Auto (`When I speak`)**: Speaks replies only when you used voice input.
-  - **Always**: Reads every reply aloud.
-  - **Muted (`off`)**: Text-only responses.
-- **Streaming Speech Synthesis**: A sentence chunker (`SpeechChunker`) cleans markdown, skips code blocks, and reads streamed sentences as they arrive.
-- **20 Languages & Voice Customization** (`src/components/jarvis/SettingsPanel.tsx`): Supports English (US/UK/India), Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Urdu, Spanish, French, German, Italian, Portuguese, Russian, Arabic, Japanese, Korean, and Chinese, plus configurable voice, speed (`0.6×–1.6×`), pitch (`0.5–1.5`), and custom form of address (default: `sir`).
+- **3 Voice Reply Modes & Dual TTS Engines** (`src/lib/speech.ts`, `src/app/api/tts/route.ts`):
+  - **Auto (`When I speak`)**, **Always**, or **Muted (`off`)**.
+  - Choose between **Browser (Instant)** Web Speech API or **Gemini Neural TTS** (with automatic browser fallback).
+- **Voice Memo Recorder** (`src/components/jarvis/Composer.tsx`, `src/app/api/voice-memo/route.ts`): Record voice memos directly from the composer to transcribe & auto-save to Notes, or send to JARVIS.
+- **20 Languages & Voice Customization** (`src/components/jarvis/SettingsPanel.tsx`): Supports 20 languages, configurable voice, speed (`0.6×–1.6×`), pitch (`0.5–1.5`), and custom form of address (default: `sir`).
+- **Installable PWA & Optional Passcode Lock**: Includes a web app manifest, service worker (`public/sw.js`), and optional `JARVIS_PASSCODE` lock screen (`src/proxy.ts`, `src/app/api/auth/route.ts`).
 
 ### AI Capabilities & Built-in Tools (`src/lib/tools.ts`)
-Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with automatic model fallback (`gemini-2.5-flash` → `gemini-flash-latest` → `gemini-2.0-flash` → `gemini-2.5-flash-lite`) and up to 6 tool-calling rounds per turn:
-- **Live Web Search (`search_web`)**: Uses Gemini's `googleSearch` grounding tool and displays clickable source chips.
-- **Weather (`get_weather`)**: Fetches current conditions and a 3-day forecast via the free **Open-Meteo** API (no API key required).
-- **World Clock (`get_current_time`)**: Resolves date and time in any IANA timezone.
-- **Safe Math Evaluator (`calculate`)**: Recursive-descent expression parser (`src/lib/calc.ts`, no `eval`) supporting `+`, `-`, `*`, `/`, `%`, `^`, parentheses, `pi`, `e`, `tau`, `sqrt`, `cbrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `log`, `log10`, `log2`, `ln`, `exp`, `round`, `floor`, `ceil`, `min`, `max`, `pow`.
-- **Task Manager (`add_task`, `list_tasks`, `complete_task`, `delete_task`)**: PostgreSQL-backed to-do list with `low`/`medium`/`high` priority and optional due date.
-- **Notes (`add_note`, `list_notes`, `delete_note`)**: PostgreSQL-backed quick notes with title search.
-- **Long-Term Memory (`save_memory`, `forget_memory`)**: Persistent user facts and preferences stored in PostgreSQL and automatically injected into every conversation's system prompt (`src/lib/prompt.ts`).
-- **Browser Timers (`set_timer`)**: Countdown timers persisted in `localStorage` (`src/hooks/useTimers.ts`) with progress bars, alarm chime, spoken announcement, and browser notifications.
+Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with automatic model fallback and up to 6 tool-calling rounds per turn:
+- **Live Web Search (`search_web`)**: Uses Gemini's `googleSearch` grounding tool with an automatic DuckDuckGo/Wikipedia fallback and clickable source chips.
+- **Webpage Reader (`read_url`)**: Fetches and summarizes public article/webpage URLs with SSRF protection (`src/lib/webReader.ts`).
+- **Daily Briefing (`get_daily_briefing`)**: Compiles local time, weather, pending tasks, active timers, and top headlines in one call (also accessible from the header **Briefing** button).
+- **Currency & Unit Converters (`convert_currency`, `convert_unit`)**: Live FX rates via Frankfurter / Open ER-API plus deterministic physical, data, and temperature conversions (`src/lib/convert.ts`).
+- **Weather (`get_weather`)**: Fetches current conditions and a 3-day forecast via the free **Open-Meteo** API.
+- **World Clock (`get_current_time`)** & **Safe Math Evaluator (`calculate`)**.
+- **Task Manager, Notes & Long-Term Memory**: PostgreSQL-backed tasks, notes, and persistent memories.
+- **Persistent Timers (`set_timer`)**: Countdown timers persisted in PostgreSQL (`timers` table via `/api/timers`) and mirrored in `localStorage`.
 - **Website Launcher (`open_website`)**: Opens URLs in a new tab (with a fallback banner if pop-ups are blocked).
-- **Image Analysis**: Attach images from the composer; they are downscaled client-side (`prepareImage` in `src/lib/util.ts`, max edge `1280px` JPEG) and sent inline to Gemini.
-
-### Workspace Panels & History
-- **Conversation History**: Persistent threads and message metadata (`tools`, `sources`, `viaVoice`) stored in PostgreSQL.
-- **HUD Widgets** (`src/components/jarvis/HudWidgets.tsx`): Live clock/date and a weather card using city search or browser Geolocation (`localStorage` cached).
+- **Multimodal Attachments & Camera Snapshot**: Attach images, capture live camera photos, or attach PDFs (up to 3 MB) and text/code files (up to 200 KB).
+- **Conversation Search & Markdown Export**: Filter conversation history and export chats or notes as `.md` files.
 
 ---
 
@@ -128,7 +125,9 @@ Create a `.env.local` file for local development (see `.env.example`):
 | `DATABASE_URL` | **Yes** | PostgreSQL connection string (e.g. `postgresql://user:pass@host:5432/db?sslmode=require`). |
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) with the Generative Language API enabled. |
 | `GEMINI_MODEL` | No | Override the primary Gemini model (defaults to `gemini-2.5-flash`). |
+| `GEMINI_TTS_MODEL` | No | Override the Gemini TTS model used for Neural TTS mode (defaults to `gemini-2.5-flash-preview-tts`). |
 | `GEMINI_API_BASE_URL` | No | Override the Gemini REST endpoint base URL (defaults to `https://generativelanguage.googleapis.com/v1beta/models`). |
+| `JARVIS_PASSCODE` | No | Optional passcode to lock the JARVIS UI and `/api/*` behind an HMAC-signed session cookie. |
 
 ---
 

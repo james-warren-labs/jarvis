@@ -1,19 +1,46 @@
 "use client";
 
+import type { CSSProperties } from "react";
+
 export type OrbState = "idle" | "listening" | "thinking" | "speaking";
 
 type Props = {
   state: OrbState;
   onClick: () => void;
   label: string;
+  audioLevel?: number;
 };
 
 const TICKS = Array.from({ length: 72 }, (_, i) => i);
 
-export function Orb({ state, onClick, label }: Props) {
+export function Orb({ state, onClick, label, audioLevel = 0 }: Props) {
+  const energy = state === "listening" ? Math.min(1, Math.max(0, audioLevel)) : 0;
+  const style = {
+    "--orb-energy": energy,
+    transform: energy > 0 ? `scale(${(1 + energy * 0.08).toFixed(3)})` : undefined,
+  } as CSSProperties;
+
   return (
-    <button type="button" className="orb" data-state={state} onClick={onClick} aria-label={label} title={label}>
-      <span className="orb-glow" />
+    <button
+      type="button"
+      className="orb"
+      data-state={state}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      style={style}
+    >
+      <span
+        className="orb-glow"
+        style={
+          energy > 0
+            ? {
+                opacity: 0.45 + energy * 0.5,
+                transform: `scale(${(1 + energy * 0.16).toFixed(3)})`,
+              }
+            : undefined
+        }
+      />
       <svg viewBox="0 0 200 200" aria-hidden="true">
         <defs>
           <radialGradient id="orbCore" cx="50%" cy="45%" r="60%">

@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
   serial,
@@ -25,6 +26,7 @@ export type MessageMeta = {
   sources?: SourceLink[];
   viaVoice?: boolean;
   hadImage?: boolean;
+  hadAttachment?: boolean;
 };
 
 export const conversations = pgTable("conversations", {
@@ -69,5 +71,13 @@ export const notes = pgTable("notes", {
 export const memories = pgTable("memories", {
   id: serial("id").primaryKey(),
   fact: text("fact").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const timers = pgTable("timers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  label: text("label").notNull().default("Timer"),
+  seconds: integer("seconds").notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
