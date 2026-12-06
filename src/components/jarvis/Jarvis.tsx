@@ -8,6 +8,7 @@ import {
   Ear,
   History as HistoryIcon,
   ListTodo,
+  Lock as LockIcon,
   Mic,
   Newspaper,
   PanelRight,
@@ -94,6 +95,7 @@ export default function Jarvis() {
   const [attachment, setAttachment] = useState<ComposerAttachment | null>(null);
   const [tokens, setTokens] = useState({ tasks: 0, notes: 0, memories: 0, history: 0 });
   const [locked, setLocked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
   const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
 
@@ -219,9 +221,19 @@ export default function Jarvis() {
 
     fetch("/api/auth", { cache: "no-store" })
       .then((r) => r.json())
-      .then((json: { enabled?: boolean; unlocked?: boolean }) => {
-        if (json.enabled && !json.unlocked) setLocked(true);
-      })
+      .then(
+        (json: {
+          protected?: boolean;
+          authenticated?: boolean;
+          enabled?: boolean;
+          unlocked?: boolean;
+        }) => {
+          const enabled = json.protected ?? json.enabled ?? false;
+          const unlocked = json.authenticated ?? json.unlocked ?? true;
+          setAuthEnabled(enabled);
+          if (enabled && !unlocked) setLocked(true);
+        },
+      )
       .catch(() => {});
 
     fetch("/api/status", { cache: "no-store" })
@@ -644,6 +656,12 @@ export default function Jarvis() {
     bump("history");
   }, [bump, newChat]);
 
+  const lockNow = useCallback(async () => {
+    interrupt();
+    await fetch("/api/auth", { method: "DELETE" }).catch(() => undefined);
+    setLocked(true);
+  }, [interrupt]);
+
   const pickFile = useCallback(async (file: File) => {
     try {
       if (file.type.startsWith("image/")) {
@@ -854,6 +872,18 @@ export default function Jarvis() {
             {settings.voiceMode === "off" ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             <span className="hidden sm:inline">{voiceModeLabel}</span>
           </button>
+          {authEnabled && (
+            <button
+              type="button"
+              onClick={() => void lockNow()}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-cyan-400/20 px-2.5 text-xs text-cyan-100 transition hover:bg-cyan-400/10"
+              title="Lock the console and require the passcode again"
+              aria-label="Lock console"
+            >
+              <LockIcon className="h-4 w-4 text-cyan-300" />
+              <span className="hidden sm:inline">Lock</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
