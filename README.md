@@ -129,6 +129,17 @@ Create a `.env.local` file for local development (see `.env.example`):
 | `GEMINI_API_BASE_URL` | No | Override the Gemini REST endpoint base URL (defaults to `https://generativelanguage.googleapis.com/v1beta/models`). |
 | `JARVIS_PASSCODE` | No | Optional passcode to lock the JARVIS UI and `/api/*` behind an HMAC-signed session cookie. |
 
+### Access Lock (sign in)
+
+JARVIS has no user accounts — it is a single-user console protected by one optional shared passcode.
+
+1. Set `JARVIS_PASSCODE` in Vercel (Project → Settings → Environment Variables, Production) or in `.env.local`, then redeploy/restart.
+2. On load, `GET /api/auth` reports `{ protected: true, authenticated: false }` and the **Access Lock** screen appears asking for the passcode.
+3. A correct passcode (`POST /api/auth`) sets an `httpOnly` HMAC-signed `jarvis_session` cookie for 30 days, and every `/api/*` route (except `/api/health` and `/api/auth`) requires it.
+4. Once unlocked, a **Lock** button appears in the header so you can sign out (`DELETE /api/auth`) and be challenged again.
+
+Leaving `JARVIS_PASSCODE` unset keeps the app open — no lock screen and no **Lock** button.
+
 ---
 
 ## Local Development
