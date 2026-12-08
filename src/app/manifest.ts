@@ -11,6 +11,16 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#02060d",
     theme_color: "#02060d",
     orientation: "any",
+    // Share anything into JARVIS: /share forwards the payload to the console.
+    share_target: {
+      action: "/share",
+      method: "GET",
+      params: {
+        title: "title",
+        text: "text",
+        url: "url",
+      },
+    },
     icons: [
       {
         src: "/icon-192.png",
