@@ -87,6 +87,7 @@ export default function Jarvis() {
   const [session, setSessionState] = useState<Session>("off");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [apiStatus, setApiStatus] = useState<{ geminiConfigured: boolean; model: string } | null>(null);
+  const [statusChecked, setStatusChecked] = useState(false);
   const [support, setSupport] = useState({ stt: true, tts: true });
   const [tab, setTab] = useState<Tab>("tasks");
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -166,6 +167,31 @@ export default function Jarvis() {
 
   const { timers, now, addTimer, cancelTimer } = useTimers(handleTimerFire);
 
+  // ---- API status ----------------------------------------------------------
+  // Runs once on mount, after unlocking and whenever the tab becomes visible.
+  // A non-OK response (e.g. 401 while the passcode lock is active) means the
+  // status is *unknown*, not that the Gemini key is missing.
+  const loadStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/status", { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as
+        | { geminiConfigured?: unknown; model?: unknown }
+        | null;
+      if (!res.ok || typeof json?.geminiConfigured !== "boolean") {
+        setApiStatus(null);
+        return;
+      }
+      setApiStatus({
+        geminiConfigured: json.geminiConfigured,
+        model: typeof json.model === "string" ? json.model : "",
+      });
+    } catch {
+      setApiStatus(null);
+    } finally {
+      setStatusChecked(true);
+    }
+  }, []);
+
   // ---- Setup ---------------------------------------------------------------
   useEffect(() => {
     const supportTimer = setTimeout(() => {
@@ -236,10 +262,7 @@ export default function Jarvis() {
       )
       .catch(() => {});
 
-    fetch("/api/status", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((json: { geminiConfigured: boolean; model: string }) => setApiStatus(json))
-      .catch(() => setApiStatus(null));
+    const statusTimer = setTimeout(() => void loadStatus(), 0);
 
     if ("serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -253,13 +276,22 @@ export default function Jarvis() {
 
     return () => {
       clearTimeout(supportTimer);
+      clearTimeout(statusTimer);
       if (levelTimerRef.current) clearTimeout(levelTimerRef.current);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       speaker.cancel();
       recognizer.stop();
       abortRef.current?.abort();
     };
-  }, [resumeListening, setSession]);
+  }, [loadStatus, resumeListening, setSession]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadStatus();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [loadStatus]);
 
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
@@ -809,7 +841,14 @@ export default function Jarvis() {
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden">
-      {locked && <LockScreen onUnlocked={() => setLocked(false)} />}
+      {locked && (
+        <LockScreen
+          onUnlocked={() => {
+            setLocked(false);
+            void loadStatus();
+          }}
+        />
+      )}
       {!locked && !booted && (
         <BootScreen onStart={boot} micSupported={support.stt} ttsSupported={support.tts} />
       )}
@@ -849,7 +888,9 @@ export default function Jarvis() {
             ? apiStatus.geminiConfigured
               ? `Gemini · ${apiStatus.model}`
               : "Gemini key missing"
-            : "Connecting…"}
+            : statusChecked
+              ? "Status unavailable"
+              : "Connecting…"}
         </span>
 
         <div className="ml-auto flex items-center gap-1.5">

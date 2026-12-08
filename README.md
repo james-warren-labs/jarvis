@@ -135,7 +135,7 @@ JARVIS has no user accounts — it is a single-user console protected by one opt
 
 1. Set `JARVIS_PASSCODE` in Vercel (Project → Settings → Environment Variables, Production) or in `.env.local`, then redeploy/restart.
 2. On load, `GET /api/auth` reports `{ protected: true, authenticated: false }` and the **Access Lock** screen appears asking for the passcode.
-3. A correct passcode (`POST /api/auth`) sets an `httpOnly` HMAC-signed `jarvis_session` cookie for 30 days, and every `/api/*` route (except `/api/health` and `/api/auth`) requires it.
+3. A correct passcode (`POST /api/auth`) sets an `httpOnly` HMAC-signed `jarvis_session` cookie for 30 days, and every `/api/*` route (except `/api/health`, `/api/auth` and `/api/status`) requires it.
 4. Once unlocked, a **Lock** button appears in the header so you can sign out (`DELETE /api/auth`) and be challenged again.
 
 Leaving `JARVIS_PASSCODE` unset keeps the app open — no lock screen and no **Lock** button.

@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, isAuthEnabled, verifySessionToken } from "@/lib/auth";
 
-const PUBLIC_API_PREFIXES = ["/api/health", "/api/auth"];
+// /api/status only reports the model name and whether a Gemini key exists, so it
+// stays public: the header badge must be accurate even before the passcode gate
+// is unlocked (otherwise it wrongly reads "Gemini key missing").
+const PUBLIC_API_PREFIXES = ["/api/health", "/api/auth", "/api/status"];
 
 export async function proxy(req: NextRequest) {
   if (!isAuthEnabled()) return NextResponse.next();
