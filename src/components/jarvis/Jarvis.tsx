@@ -27,6 +27,7 @@ import { Speaker, SpeechChunker, chime, speechSupported } from "@/lib/speech";
 import type {
   ChatEvent,
   ChatMessage,
+  DeviceAction,
   DataScope,
   ListenMode,
   TimerItem,
@@ -52,7 +53,12 @@ type ApiMessage = {
   id: number;
   role: string;
   content: string;
-  meta: { tools?: ToolChip[]; sources?: SourceLink[]; viaVoice?: boolean } | null;
+  meta: {
+    tools?: ToolChip[];
+    sources?: SourceLink[];
+    devices?: DeviceAction[];
+    viaVoice?: boolean;
+  } | null;
 };
 
 const WAKE_RE = /\b(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis|jervis|jarvas|jarves|jar vis)\b[\s,.!?:;-]*/i;
@@ -388,7 +394,12 @@ export default function Jarvis() {
             }));
             break;
           case "action":
-            if (ev.action === "timer") {
+            if (ev.action === "device") {
+              patchBot((m) => ({
+                ...m,
+                devices: [...(m.devices ?? []), ev.device],
+              }));
+            } else if (ev.action === "timer") {
               addTimer(ev.seconds, ev.label, ev.id, ev.endsAt);
               setTab("timers");
               if (typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -500,6 +511,15 @@ export default function Jarvis() {
     },
     [addTimer, bump, openSite, resumeListening, setSession],
   );
+
+  // ---- Shared into JARVIS (PWA share target: /share -> /?shared=...) --------
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shared = params.get("shared");
+    if (!shared) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    void send(shared.slice(0, 4000));
+  }, [send]);
 
   // ---- Voice session control ----------------------------------------------
   const startSession = useCallback(
@@ -660,6 +680,7 @@ export default function Jarvis() {
             content: m.content,
             tools: m.meta?.tools,
             sources: m.meta?.sources,
+            devices: m.meta?.devices,
             viaVoice: m.meta?.viaVoice,
           })),
         );

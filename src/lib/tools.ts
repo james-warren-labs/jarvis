@@ -3,13 +3,15 @@ import { db, ensureTimersTable } from "@/db";
 import { memories, notes, tasks, timers, type SourceLink } from "@/db/schema";
 import { evaluate } from "@/lib/calc";
 import { convertCurrency, convertUnit } from "@/lib/convert";
+import { DEVICE_ACTION_KINDS, planDeviceAction, type DeviceAction } from "@/lib/device";
 import { generateGemini } from "@/lib/gemini";
 import { fetchWeather } from "@/lib/weather";
 import { readWebPage } from "@/lib/webReader";
 
 export type ClientAction =
   | { action: "timer"; id?: string; seconds: number; label: string; endsAt?: number }
-  | { action: "open"; url: string; label: string };
+  | { action: "open"; url: string; label: string }
+  | { action: "device"; device: DeviceAction };
 
 export type ToolContext = {
   now: Date;
@@ -163,6 +165,38 @@ export const FUNCTION_DECLARATIONS = [
         label: { type: "string", description: 'What the timer is for, e.g. "pasta".' },
       },
       required: ["seconds"],
+    },
+  },
+  {
+    name: "device_action",
+    description:
+      "Control the user's phone (Android or iPhone) from the browser: dial a number, draft an SMS, open a WhatsApp chat, compose an email, launch an installed app, create a system alarm in the Clock app, start Google Maps navigation, open Android settings or the camera, or hand text to the share sheet. Use this whenever the user wants something done ON their phone rather than on the web. The phone only runs the action when the user taps the card, so tell them to tap it.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: DEVICE_ACTION_KINDS,
+          description: "Which phone action to prepare.",
+        },
+        number: {
+          type: "string",
+          description: "Phone number with country code for call, sms or whatsapp, e.g. +919876543210.",
+        },
+        message: { type: "string", description: "SMS / WhatsApp / email body." },
+        app: {
+          type: "string",
+          description: 'App to launch, e.g. "WhatsApp", "Instagram", "Settings", "PhonePe", or a package id like com.whatsapp.',
+        },
+        to: { type: "string", description: "Email recipient address." },
+        subject: { type: "string", description: "Email subject." },
+        text: { type: "string", description: "Text to share, or a place description." },
+        destination: { type: "string", description: "Place or address for navigation." },
+        hour: { type: "integer", description: "Alarm hour on a 24-hour clock (0-23)." },
+        minutes: { type: "integer", description: "Alarm minutes (0-59)." },
+        label: { type: "string", description: "Short caption: alarm reason, place name, app name." },
+      },
+      required: ["action"],
     },
   },
   {
@@ -615,6 +649,34 @@ export async function executeTool(
           label: `Timer set: ${clip(label, 30)} (${formatDuration(clamped)})`,
           result: { started: true, id, seconds: clamped, label, endsAt: endsAt.toISOString() },
           action: { action: "timer", id, seconds: clamped, label, endsAt: endsAt.getTime() },
+        };
+      }
+
+      case "device_action": {
+        const plan = planDeviceAction({
+          action: str(args.action),
+          number: str(args.number),
+          message: str(args.message),
+          app: str(args.app),
+          to: str(args.to),
+          subject: str(args.subject),
+          text: str(args.text),
+          destination: str(args.destination),
+          hour: int(args.hour),
+          minutes: int(args.minutes),
+          label: str(args.label),
+        });
+        if (!plan.device) return fail("Phone action", plan.error ?? "That phone action is not supported.");
+        return {
+          ok: true,
+          label: `${plan.device.title}`,
+          result: {
+            ready: true,
+            action: plan.device.kind,
+            title: plan.device.title,
+            note: "A tap-to-run card is now visible in the chat. It runs on the user's phone when they tap it.",
+          },
+          action: { action: "device", device: plan.device },
         };
       }
 

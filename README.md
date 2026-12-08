@@ -19,7 +19,28 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   - Choose between **Browser (Instant)** Web Speech API or **Gemini Neural TTS** (with automatic browser fallback).
 - **Voice Memo Recorder** (`src/components/jarvis/Composer.tsx`, `src/app/api/voice-memo/route.ts`): Record voice memos directly from the composer to transcribe & auto-save to Notes, or send to JARVIS.
 - **20 Languages & Voice Customization** (`src/components/jarvis/SettingsPanel.tsx`): Supports 20 languages, configurable voice, speed (`0.6×–1.6×`), pitch (`0.5–1.5`), and custom form of address (default: `sir`).
+- **Phone Control (`device_action`, `src/lib/device.ts`)**: Drive the handset from the browser with one-tap cards — dial a number (`tel:`), draft an SMS (`sms:?body=`), open a WhatsApp chat (`wa.me`), compose email (`mailto:`), launch installed apps, create a system alarm, start Google Maps navigation, open Android settings or the camera (Android `intent:` URLs), and share text via the Web Share API. The phone performs the action when you tap the card.
+- **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
 - **Installable PWA & Optional Passcode Lock**: Includes a web app manifest, service worker (`public/sw.js`), and optional `JARVIS_PASSCODE` lock screen (`src/proxy.ts`, `src/app/api/auth/route.ts`).
+
+### Phone Control — what a web app can and cannot do (`src/lib/device.ts`)
+
+JARVIS runs in the browser (as an installable PWA), so it controls the phone the way any web app can: by handing the OS a deep link that the **user taps**.
+
+| Works today | How |
+| --- | --- |
+| Dial / show number | `tel:+91…` |
+| Draft an SMS | `sms:<number>?body=…` |
+| WhatsApp chat with prefilled text | `https://wa.me/<number>?text=…` |
+| Email with subject and body | `mailto:…` |
+| Open an installed app (30+ aliases, or a package id) | `intent:#Intent;package=…;end` |
+| Create a system alarm | `intent:#Intent;action=android.intent.action.SET_ALARM;…` |
+| Turn-by-turn navigation | Google Maps directions URL |
+| Android settings / camera | `intent:` actions |
+| Share to another app | Web Share API |
+| Receive shares from any app | PWA `share_target` → `/share` |
+
+Deliberate limits: a web page **cannot** tap other apps' buttons, read the screen, read notifications, send an SMS silently, or run in the background. Those need a native Android Accessibility Service (the approach apps like *Blurr* take) shipped as a sideloaded APK — a separate native project, not something a Vercel-hosted site can do. Every `device_action` therefore renders as a tap-to-run card in the chat, and JARVIS never calls, texts or shares anything you did not ask for.
 
 ### AI Capabilities & Built-in Tools (`src/lib/tools.ts`)
 Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with automatic model fallback and up to 6 tool-calling rounds per turn:
