@@ -15,7 +15,6 @@ import {
   type GeminiContent,
   type GeminiPart,
 } from "@/lib/gemini";
-import type { DeviceAction } from "@/lib/device";
 import { buildSystemPrompt } from "@/lib/prompt";
 import { executeTool, FUNCTION_DECLARATIONS } from "@/lib/tools";
 
@@ -205,7 +204,6 @@ export async function POST(req: Request) {
       let fullText = "";
       const chips: ToolChip[] = [];
       const sources: SourceLink[] = [];
-      const devices: DeviceAction[] = [];
 
       send({ type: "meta", conversationId });
 
@@ -270,15 +268,7 @@ export async function POST(req: Request) {
             chips.push(chip);
             send({ type: "tool", ...chip });
 
-            if (outcome.action) {
-              send({ type: "action", ...outcome.action });
-              if (outcome.action.action === "device") {
-                const device = outcome.action.device;
-                if (!devices.some((d) => d.kind === device.kind && d.url === device.url)) {
-                  devices.push(device);
-                }
-              }
-            }
+            if (outcome.action) send({ type: "action", ...outcome.action });
             if (outcome.changed) send({ type: "changed", scope: outcome.changed });
             if (outcome.sources?.length) {
               for (const s of outcome.sources) {
@@ -314,7 +304,6 @@ export async function POST(req: Request) {
             const meta: MessageMeta = {
               ...(chips.length ? { tools: chips } : {}),
               ...(sources.length ? { sources } : {}),
-              ...(devices.length ? { devices } : {}),
             };
             await db.insert(messages).values({
               conversationId,
