@@ -204,7 +204,7 @@ DATABASE_URL="postgresql://user:password@your-host/dbname?sslmode=require" npx d
 
 ### 4. Verify the Deployment
 Once deployed, check these endpoints:
-- `GET /api/status` — Should return `{"geminiConfigured":true,"model":"gemini-2.5-flash"}`
+- `GET /api/status` — Should return `{"geminiConfigured":true,"model":"gemini-2.5-flash","label":"jarvis-2.0-mini"}` (`model` is the raw engine id; the header badge shows `label`, defined in `src/lib/brand.ts`)
 - `GET /api/health` — Should return `{"ok":true}`
 
 ### Vercel Notes & Browser Compatibility
