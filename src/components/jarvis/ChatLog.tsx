@@ -4,11 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  AlarmClock,
   ArrowLeftRight,
   Brain,
   Calculator,
-  Camera,
   Check,
   CloudSun,
   Clock,
@@ -17,22 +15,15 @@ import {
   FileText,
   Globe,
   ListTodo,
-  Mail,
-  MessageSquare,
   Mic,
-  Navigation,
   Newspaper,
-  Phone,
-  Settings,
-  Share2,
-  Smartphone,
   StickyNote,
   Timer,
   TriangleAlert,
   Volume2,
   Wrench,
 } from "lucide-react";
-import type { ChatMessage, DeviceAction, ToolChip } from "@/lib/types";
+import type { ChatMessage, ToolChip } from "@/lib/types";
 
 const SUGGESTIONS = [
   "Give me my daily briefing",
@@ -42,8 +33,6 @@ const SUGGESTIONS = [
   "Set a timer for 10 minutes",
   "Give me the latest news about AI",
   "Open YouTube and search for lo-fi music",
-  "Set an alarm for 6:30 am",
-  "Navigate to the nearest petrol pump",
   "Translate “good morning, how are you?” to Hindi, Spanish and French",
 ];
 
@@ -77,8 +66,6 @@ function toolIcon(name: string) {
       return <Timer className={cls} />;
     case "open_website":
       return <ExternalLink className={cls} />;
-    case "device_action":
-      return <Smartphone className={cls} />;
     case "save_memory":
     case "forget_memory":
       return <Brain className={cls} />;
@@ -100,81 +87,6 @@ function ToolPill({ chip }: { chip: ToolChip }) {
       <span className="truncate">{chip.label}</span>
       {chip.ok ? <Check className="h-3 w-3 shrink-0 text-emerald-300" /> : <TriangleAlert className="h-3 w-3 shrink-0" />}
     </span>
-  );
-}
-
-function deviceMeta(kind: DeviceAction["kind"]) {
-  const cls = "h-4 w-4";
-  switch (kind) {
-    case "call":
-      return { icon: <Phone className={cls} />, cta: "Dial" };
-    case "sms":
-      return { icon: <MessageSquare className={cls} />, cta: "Open SMS" };
-    case "whatsapp":
-      return { icon: <MessageSquare className={cls} />, cta: "Open WhatsApp" };
-    case "email":
-      return { icon: <Mail className={cls} />, cta: "Compose" };
-    case "open_app":
-      return { icon: <Smartphone className={cls} />, cta: "Open app" };
-    case "alarm":
-      return { icon: <AlarmClock className={cls} />, cta: "Set alarm" };
-    case "navigate":
-      return { icon: <Navigation className={cls} />, cta: "Navigate" };
-    case "settings":
-      return { icon: <Settings className={cls} />, cta: "Open settings" };
-    case "camera":
-      return { icon: <Camera className={cls} />, cta: "Open camera" };
-    case "share":
-      return { icon: <Share2 className={cls} />, cta: "Share" };
-  }
-}
-
-/**
- * One-tap card that hands the action to the phone's OS. Browsers only honour
- * tel:/sms:/intent: schemes from a user gesture, hence the explicit button.
- */
-function DeviceCard({ device }: { device: DeviceAction }) {
-  const [done, setDone] = useState(false);
-  const meta = deviceMeta(device.kind);
-
-  const run = async () => {
-    if (device.kind === "share") {
-      const text = device.text ?? "";
-      try {
-        if (navigator.share) await navigator.share({ text });
-        else await navigator.clipboard?.writeText(text);
-        setDone(true);
-      } catch {
-        // user dismissed the share sheet
-      }
-      return;
-    }
-    if (!device.url) return;
-    setDone(true);
-    window.location.href = device.url;
-  };
-
-  return (
-    <div className="mt-2 flex items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 px-3 py-2.5">
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 text-cyan-200">
-        {meta.icon}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-cyan-50">{device.title}</p>
-        <p className="truncate text-[11px] text-cyan-200/60">
-          {device.detail ?? "Tap to run on your phone"}
-          {device.androidOnly ? " · Android" : ""}
-        </p>
-      </div>
-      <button
-        type="button"
-        onClick={() => void run()}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-medium text-cyan-100 transition hover:bg-cyan-400/25"
-      >
-        {done ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <ExternalLink className="h-3.5 w-3.5" />}
-        {done ? "Sent" : meta.cta}
-      </button>
-    </div>
   );
 }
 
@@ -261,14 +173,6 @@ function Bubble({
                 </ReactMarkdown>
               </div>
             )}
-          </div>
-        )}
-
-        {message.devices && message.devices.length > 0 && (
-          <div className="space-y-1">
-            {message.devices.map((device, i) => (
-              <DeviceCard key={`${device.kind}-${i}`} device={device} />
-            ))}
           </div>
         )}
 

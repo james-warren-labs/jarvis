@@ -1,4 +1,3 @@
-import type { DeviceAction } from "@/lib/device";
 import {
   boolean,
   index,
@@ -25,7 +24,6 @@ export type SourceLink = {
 export type MessageMeta = {
   tools?: ToolChip[];
   sources?: SourceLink[];
-  devices?: DeviceAction[];
   viaVoice?: boolean;
   hadImage?: boolean;
   hadAttachment?: boolean;

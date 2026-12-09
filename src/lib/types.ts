@@ -1,7 +1,6 @@
 import type { SourceLink, ToolChip } from "@/db/schema";
-import type { DeviceAction } from "@/lib/device";
 
-export type { DeviceAction, SourceLink, ToolChip };
+export type { SourceLink, ToolChip };
 
 export type ChatMessage = {
   id: string;
@@ -9,8 +8,6 @@ export type ChatMessage = {
   content: string;
   tools?: ToolChip[];
   sources?: SourceLink[];
-  /** Tap-to-run phone actions (dial, SMS, open app, alarm, navigation). */
-  devices?: DeviceAction[];
   /** data URL of an image the user attached (session only) */
   image?: string;
   /** non-image attachment badge (session only) */
@@ -94,7 +91,6 @@ export type ChatEvent =
   | ({ type: "tool" } & ToolChip)
   | { type: "action"; action: "timer"; id?: string; seconds: number; label: string; endsAt?: number }
   | { type: "action"; action: "open"; url: string; label: string }
-  | { type: "action"; action: "device"; device: DeviceAction }
   | { type: "changed"; scope: DataScope }
   | { type: "sources"; sources: SourceLink[] }
   | { type: "error"; message: string }
