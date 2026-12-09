@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useSettings } from "@/hooks/useSettings";
 import { useTimers } from "@/hooks/useTimers";
+import { MODEL_LABEL } from "@/lib/brand";
 import { Recognizer, recognitionSupported } from "@/lib/recognizer";
 import { Speaker, SpeechChunker, chime, speechSupported } from "@/lib/speech";
 import type {
@@ -86,7 +87,11 @@ export default function Jarvis() {
   const [interim, setInterim] = useState("");
   const [session, setSessionState] = useState<Session>("off");
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [apiStatus, setApiStatus] = useState<{ geminiConfigured: boolean; model: string } | null>(null);
+  const [apiStatus, setApiStatus] = useState<{
+    geminiConfigured: boolean;
+    model: string;
+    label: string;
+  } | null>(null);
   const [statusChecked, setStatusChecked] = useState(false);
   const [support, setSupport] = useState({ stt: true, tts: true });
   const [tab, setTab] = useState<Tab>("tasks");
@@ -175,7 +180,7 @@ export default function Jarvis() {
     try {
       const res = await fetch("/api/status", { cache: "no-store" });
       const json = (await res.json().catch(() => null)) as
-        | { geminiConfigured?: unknown; model?: unknown }
+        | { geminiConfigured?: unknown; model?: unknown; label?: unknown }
         | null;
       if (!res.ok || typeof json?.geminiConfigured !== "boolean") {
         setApiStatus(null);
@@ -184,6 +189,7 @@ export default function Jarvis() {
       setApiStatus({
         geminiConfigured: json.geminiConfigured,
         model: typeof json.model === "string" ? json.model : "",
+        label: typeof json.label === "string" && json.label ? json.label : MODEL_LABEL,
       });
     } catch {
       setApiStatus(null);
@@ -891,6 +897,11 @@ export default function Jarvis() {
         </div>
 
         <span
+          title={
+            apiStatus?.geminiConfigured && apiStatus.model
+              ? `Engine: ${apiStatus.model}`
+              : undefined
+          }
           className={`ml-2 hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] sm:inline-flex ${
             apiStatus && !apiStatus.geminiConfigured
               ? "border-amber-400/40 bg-amber-400/10 text-amber-200"
@@ -904,8 +915,8 @@ export default function Jarvis() {
           />
           {apiStatus
             ? apiStatus.geminiConfigured
-              ? `Gemini · ${apiStatus.model}`
-              : "Gemini key missing"
+              ? apiStatus.label
+              : "Model unavailable"
             : statusChecked
               ? "Status unavailable"
               : "Connecting…"}
