@@ -4,7 +4,8 @@ import { memories, notes, tasks, timers, type SourceLink } from "@/db/schema";
 import { evaluate } from "@/lib/calc";
 import { convertCurrency, convertUnit } from "@/lib/convert";
 import { buildDocx } from "@/lib/docx";
-import { fileSlug } from "@/lib/filenames";
+import { fileSlug, formatBytes } from "@/lib/filenames";
+import { generateImage, ImageError } from "@/lib/image";
 import { buildPdf, pdfFilename } from "@/lib/pdf";
 import { buildCsv, buildWorkbook, type SheetSpec } from "@/lib/sheet";
 import { buildSlides, type SlideSpec } from "@/lib/slides";
@@ -308,6 +309,22 @@ export const FUNCTION_DECLARATIONS = [
         content: { type: "string", description: "Exact file contents. No markdown fences around the whole file. Max ~60000 characters." },
       },
       required: ["filename", "content"],
+    },
+  },
+  {
+    name: "create_image",
+    description:
+      'Generate a picture from a text prompt and deliver it in the chat with an inline preview and a download button. Use it whenever the user asks for an image, picture, photo, drawing, illustration, artwork, poster, logo concept, thumbnail, wallpaper or icon. Write a rich visual prompt: subject, setting, lighting, colour palette, artistic style and composition. Do not describe the image in text instead of generating it.',
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: {
+          type: "string",
+          description: 'Detailed image description, e.g. "A rain-soaked Nashik street at dusk, neon signs reflecting in puddles, cinematic wide shot, teal and amber palette".',
+        },
+        filename: { type: "string", description: "Optional file name without extension, e.g. \"nashik-street\"." },
+      },
+      required: ["prompt"],
     },
   },
   {
@@ -1021,6 +1038,42 @@ export async function executeTool(
             detail: `${ext.toUpperCase()} file`,
           },
         };
+      }
+
+      case "create_image": {
+        const prompt = str(args.prompt);
+        if (!prompt) return fail("Image", "Describe the image you want first.");
+        try {
+          const { bytes, mimeType, jobId } = await generateImage(prompt, { signal: ctx.signal });
+          const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+          const fallbackName = prompt.split(/\s+/).slice(0, 6).join(" ");
+          const name = fileSlug(str(args.filename) || fallbackName, ext, "jarvis-image");
+          return {
+            ok: true,
+            label: `Image ready: ${clip(name, 40)}`,
+            result: {
+              delivered: true,
+              file: name,
+              mimeType,
+              bytes: bytes.length,
+              prompt,
+              ...(jobId ? { job: jobId } : {}),
+            },
+            file: {
+              name,
+              mimeType,
+              data: Buffer.from(bytes).toString("base64"),
+              bytes: bytes.length,
+              detail: `Generated image · ${formatBytes(bytes.length)}`,
+            },
+          };
+        } catch (error) {
+          const message =
+            error instanceof ImageError
+              ? error.message
+              : "Image generation failed. Try a shorter, more specific prompt.";
+          return fail("Image", message);
+        }
       }
 
       case "save_memory": {
