@@ -405,6 +405,15 @@ export default function Jarvis() {
           case "sources":
             patchBot((m) => ({ ...m, sources: ev.sources }));
             break;
+          case "file":
+            patchBot((m) => ({
+              ...m,
+              files: [
+                ...(m.files ?? []),
+                { name: ev.name, mimeType: ev.mimeType, data: ev.data, bytes: ev.bytes, pages: ev.pages },
+              ],
+            }));
+            break;
           case "error":
             patchBot((m) => ({ ...m, error: ev.message }));
             if (shouldSpeak && speaker) speaker.enqueue("I'm afraid I've run into a problem.");

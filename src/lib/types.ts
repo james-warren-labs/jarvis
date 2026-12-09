@@ -2,12 +2,22 @@ import type { SourceLink, ToolChip } from "@/db/schema";
 
 export type { SourceLink, ToolChip };
 
+export type GeneratedFile = {
+  name: string;
+  mimeType: string;
+  data: string;
+  bytes: number;
+  pages?: number;
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
   tools?: ToolChip[];
   sources?: SourceLink[];
+  /** Files JARVIS generated and delivered in this session (not persisted). */
+  files?: GeneratedFile[];
   /** data URL of an image the user attached (session only) */
   image?: string;
   /** non-image attachment badge (session only) */
@@ -91,6 +101,7 @@ export type ChatEvent =
   | ({ type: "tool" } & ToolChip)
   | { type: "action"; action: "timer"; id?: string; seconds: number; label: string; endsAt?: number }
   | { type: "action"; action: "open"; url: string; label: string }
+  | { type: "file"; name: string; mimeType: string; data: string; bytes: number; pages?: number }
   | { type: "changed"; scope: DataScope }
   | { type: "sources"; sources: SourceLink[] }
   | { type: "error"; message: string }
