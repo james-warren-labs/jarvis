@@ -19,6 +19,7 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   - Choose between **Browser (Instant)** Web Speech API or **Gemini Neural TTS** (with automatic browser fallback).
 - **Voice Memo Recorder** (`src/components/jarvis/Composer.tsx`, `src/app/api/voice-memo/route.ts`): Record voice memos directly from the composer to transcribe & auto-save to Notes, or send to JARVIS.
 - **20 Languages & Voice Customization** (`src/components/jarvis/SettingsPanel.tsx`): Supports 20 languages, configurable voice, speed (`0.6×–1.6×`), pitch (`0.5–1.5`), and custom form of address (default: `sir`).
+- **PDF Documents (`create_pdf`, `src/lib/pdf.ts`)**: Ask for a résumé, letter, report, invoice or study notes and JARVIS writes a real PDF and drops a **Download** card in the chat. The generator is dependency-free (standard Helvetica/Courier, A4, wrapped text, headings, bullets, code blocks, page numbers) and renders Latin/WinAnsi text only.
 - **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
 - **Installable PWA & Optional Passcode Lock**: Includes a web app manifest, service worker (`public/sw.js`), and optional `JARVIS_PASSCODE` lock screen (`src/proxy.ts`, `src/app/api/auth/route.ts`).
 

@@ -268,6 +268,7 @@ export async function POST(req: Request) {
             chips.push(chip);
             send({ type: "tool", ...chip });
 
+            if (outcome.file) send({ type: "file", ...outcome.file });
             if (outcome.action) send({ type: "action", ...outcome.action });
             if (outcome.changed) send({ type: "changed", scope: outcome.changed });
             if (outcome.sources?.length) {

@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileDown,
   FileText,
   Globe,
   ListTodo,
@@ -23,7 +24,7 @@ import {
   Volume2,
   Wrench,
 } from "lucide-react";
-import type { ChatMessage, ToolChip } from "@/lib/types";
+import type { ChatMessage, GeneratedFile, ToolChip } from "@/lib/types";
 
 const SUGGESTIONS = [
   "Give me my daily briefing",
@@ -66,6 +67,8 @@ function toolIcon(name: string) {
       return <Timer className={cls} />;
     case "open_website":
       return <ExternalLink className={cls} />;
+    case "create_pdf":
+      return <FileDown className={cls} />;
     case "save_memory":
     case "forget_memory":
       return <Brain className={cls} />;
@@ -87,6 +90,40 @@ function ToolPill({ chip }: { chip: ToolChip }) {
       <span className="truncate">{chip.label}</span>
       {chip.ok ? <Check className="h-3 w-3 shrink-0 text-emerald-300" /> : <TriangleAlert className="h-3 w-3 shrink-0" />}
     </span>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** A generated document the user can download straight from the chat. */
+function FileCard({ file }: { file: GeneratedFile }) {
+  const href = `data:${file.mimeType};base64,${file.data}`;
+  return (
+    <a
+      href={href}
+      download={file.name}
+      className="mt-2 flex items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 px-3 py-2.5 transition hover:border-cyan-300/50 hover:bg-cyan-400/10"
+      title={`Download ${file.name}`}
+    >
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 text-cyan-200">
+        <FileText className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm text-cyan-50">{file.name}</span>
+        <span className="block truncate text-[11px] text-cyan-200/60">
+          PDF
+          {file.pages ? ` · ${file.pages} ${file.pages === 1 ? "page" : "pages"}` : ""} · {formatBytes(file.bytes)}
+        </span>
+      </span>
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-medium text-cyan-100">
+        <FileDown className="h-3.5 w-3.5" />
+        Download
+      </span>
+    </a>
   );
 }
 
@@ -173,6 +210,14 @@ function Bubble({
                 </ReactMarkdown>
               </div>
             )}
+          </div>
+        )}
+
+        {message.files && message.files.length > 0 && (
+          <div className="space-y-1">
+            {message.files.map((file) => (
+              <FileCard key={`${file.name}-${file.bytes}`} file={file} />
+            ))}
           </div>
         )}
 
