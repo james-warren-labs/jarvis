@@ -19,7 +19,17 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   - Choose between **Browser (Instant)** Web Speech API or **Gemini Neural TTS** (with automatic browser fallback).
 - **Voice Memo Recorder** (`src/components/jarvis/Composer.tsx`, `src/app/api/voice-memo/route.ts`): Record voice memos directly from the composer to transcribe & auto-save to Notes, or send to JARVIS.
 - **20 Languages & Voice Customization** (`src/components/jarvis/SettingsPanel.tsx`): Supports 20 languages, configurable voice, speed (`0.6×–1.6×`), pitch (`0.5–1.5`), and custom form of address (default: `sir`).
-- **PDF Documents (`create_pdf`, `src/lib/pdf.ts`)**: Ask for a résumé, letter, report, invoice or study notes and JARVIS writes a real PDF and drops a **Download** card in the chat. The generator is dependency-free (standard Helvetica/Courier, A4, wrapped text, headings, bullets, code blocks, page numbers) and renders Latin/WinAnsi text only.
+- **Documents & Files on demand**: Ask for a document and JARVIS writes a real file and drops a type-labelled **Download** card in the chat.
+
+  | Tool | Produces | Generator | Good for |
+  | --- | --- | --- | --- |
+  | `create_pdf` | `.pdf` | `src/lib/pdf.ts` (dependency-free PDF 1.4 writer, A4, Helvetica/Courier) | résumés, letters, reports, invoices, notes — anything printed or shared as fixed layout |
+  | `create_docx` | `.docx` | `src/lib/docx.ts` (`docx`) | editable Word/GDocs letters, assignments, proposals, minutes |
+  | `create_spreadsheet` | `.xlsx`, `.csv` | `src/lib/sheet.ts` (`exceljs`) | budgets, marksheets, timetables, trackers, inventories — multi-tab, styled headers, frozen row, autofilter, real numbers |
+  | `create_pptx` | `.pptx` | `src/lib/slides.ts` (`pptxgenjs`) | decks: 16:9 cover, section dividers, auto-split bullets, speaker notes, slide numbers |
+  | `create_text_file` | `.md` `.txt` `.csv` `.json` `.html` `.svg` `.xml` `.yml` + source code | built-in | code, configs, JSON, HTML pages, Markdown notes |
+
+  Every file arrives as base64 over the existing chat stream, so downloads work on phone and desktop with no storage backend. PDFs use the standard fonts and are Latin/WinAnsi only; the Word, Excel, PowerPoint and text writers are fully Unicode (Hindi, emoji, ₹ all fine).
 - **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
 - **Installable PWA & Optional Passcode Lock**: Includes a web app manifest, service worker (`public/sw.js`), and optional `JARVIS_PASSCODE` lock screen (`src/proxy.ts`, `src/app/api/auth/route.ts`).
 
@@ -45,6 +55,7 @@ Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with 
 - **Styling**: Tailwind CSS v4 (`@tailwindcss/postcss`), `lucide-react`
 - **Markdown Rendering**: `react-markdown`, `remark-gfm`
 - **Database**: PostgreSQL (`pg`) + Drizzle ORM (`drizzle-orm`, `drizzle-kit`)
+- **Documents**: dependency-free PDF writer, `docx` (Word), `exceljs` (Excel), `pptxgenjs` (PowerPoint)
 - **AI**: Google Gemini REST API (`GEMINI_API_KEY` stays server-side only)
 - **Weather**: Open-Meteo Geocoding & Forecast APIs
 
@@ -92,8 +103,14 @@ Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with 
 │   │   ├── useSettings.ts         # localStorage-backed user settings
 │   │   └── useTimers.ts           # localStorage-backed countdown timers
 │   └── lib/
+│       ├── brand.ts               # Public model label shown in the header badge
 │       ├── calc.ts                # Safe math expression parser/evaluator
+│       ├── docx.ts                # Word (.docx) document writer
+│       ├── filenames.ts           # Download filename slugs + file size formatter
 │       ├── gemini.ts              # Gemini REST streaming & grounded search client
+│       ├── pdf.ts                 # Dependency-free PDF 1.4 document writer
+│       ├── sheet.ts               # Excel (.xlsx) workbook + CSV writer
+│       ├── slides.ts              # PowerPoint (.pptx) deck writer
 │       ├── prompt.ts              # Dynamic system prompt builder
 │       ├── recognizer.ts          # Web Speech API SpeechRecognition wrapper
 │       ├── speech.ts              # SpeechSynthesis queue, chunker & Web Audio chimes

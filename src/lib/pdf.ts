@@ -128,12 +128,15 @@ function pdfString(bytes: number[]): string {
   return `${out})`;
 }
 
-type Block =
+export type Block =
   | { kind: "h1" | "h2" | "h3"; text: string }
   | { kind: "p"; text: string }
   | { kind: "bullet"; marker: string; text: string }
   | { kind: "code"; lines: string[] }
   | { kind: "rule" };
+
+/** Alias so other generators can share the Markdown block model. */
+export type PdfBlock = Block;
 
 function inline(text: string): string {
   return text
