@@ -3,7 +3,11 @@ import { db, ensureTimersTable } from "@/db";
 import { memories, notes, tasks, timers, type SourceLink } from "@/db/schema";
 import { evaluate } from "@/lib/calc";
 import { convertCurrency, convertUnit } from "@/lib/convert";
+import { buildDocx } from "@/lib/docx";
+import { fileSlug } from "@/lib/filenames";
 import { buildPdf, pdfFilename } from "@/lib/pdf";
+import { buildCsv, buildWorkbook, type SheetSpec } from "@/lib/sheet";
+import { buildSlides, type SlideSpec } from "@/lib/slides";
 import { generateGemini } from "@/lib/gemini";
 import { fetchWeather } from "@/lib/weather";
 import { readWebPage } from "@/lib/webReader";
@@ -25,6 +29,8 @@ export type ToolFile = {
   data: string;
   bytes: number;
   pages?: number;
+  /** Short human summary shown under the file name, e.g. "Excel · 2 sheets". */
+  detail?: string;
 };
 
 export type ToolOutcome = {
@@ -208,6 +214,103 @@ export const FUNCTION_DECLARATIONS = [
     },
   },
   {
+    name: "create_docx",
+    description:
+      'Create a Microsoft Word (.docx) document and deliver it in the chat as a downloadable file. Use it for letters, resumes/CVs, reports, assignments, proposals, meeting minutes, agreements or anything the user will edit in Word or Google Docs. Write the body as Markdown: "# "/"## "/"### " headings, "- " bullets, and fenced code blocks.',
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Document title, e.g. \"Offer Letter\" or \"Project Report\"." },
+        subtitle: { type: "string", description: "Optional line under the title (author, date, subject). Defaults to today's date." },
+        content: { type: "string", description: "Full document body in Markdown. Max ~20000 characters." },
+        filename: { type: "string", description: "Optional file name without extension, e.g. \"offer-letter\"." },
+      },
+      required: ["title", "content"],
+    },
+  },
+  {
+    name: "create_spreadsheet",
+    description:
+      'Create a Microsoft Excel (.xlsx) workbook or a .csv file and deliver it as a downloadable file. Use it for tables, budgets, expenses, timetables, marksheets, trackers, inventories, comparisons or any data the user wants in Excel or Google Sheets. Put each table in "sheets" (best for multi-tab workbooks), or use the single "columns" + "rows" pair. Every row is an array of cell strings in the same order as the columns.',
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Workbook title, e.g. \"Monthly Budget\"." },
+        format: { type: "string", description: '"xlsx" (default) or "csv" for a plain comma-separated file.' },
+        sheet_name: { type: "string", description: "Tab name for the single-table form, e.g. \"January\"." },
+        columns: {
+          type: "array",
+          items: { type: "string" },
+          description: "Header row for the single-table form.",
+        },
+        rows: {
+          type: "array",
+          items: { type: "array", items: { type: "string" } },
+          description: "Data rows for the single-table form; one array of cell strings per row.",
+        },
+        sheets: {
+          type: "array",
+          description: "Multiple tables, one per worksheet.",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Worksheet/tab name." },
+              columns: { type: "array", items: { type: "string" }, description: "Header row." },
+              rows: {
+                type: "array",
+                items: { type: "array", items: { type: "string" } },
+                description: "Data rows.",
+              },
+            },
+            required: ["rows"],
+          },
+        },
+        filename: { type: "string", description: "Optional file name without extension, e.g. \"monthly-budget\"." },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "create_pptx",
+    description:
+      'Create a PowerPoint (.pptx) presentation and deliver it as a downloadable file. Use it for slide decks: pitches, project presentations, lesson slides, reports or talks. Give each slide a short title and 3 to 7 concise bullets (a sub-bullet is a string starting with two spaces and "- "). A slide with only a title becomes a section divider. Keep bullets under ~14 words.',
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Deck title shown on the cover slide." },
+        subtitle: { type: "string", description: "Optional line under the cover title (presenter, date, subject)." },
+        slides: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Slide heading." },
+              bullets: { type: "array", items: { type: "string" }, description: "Bullet points for this slide." },
+              notes: { type: "string", description: "Optional speaker notes." },
+            },
+            required: ["title"],
+          },
+          description: "Slides in order. Max 40.",
+        },
+        filename: { type: "string", description: "Optional file name without extension, e.g. \"project-pitch\"." },
+      },
+      required: ["title", "slides"],
+    },
+  },
+  {
+    name: "create_text_file",
+    description:
+      'Create a text-based file and deliver it as a download: .md, .txt, .csv, .json, .html, .svg, .xml, .yml or source code (.py, .js, .ts, .tsx, .sql, .css, .sh, .java, .c, .cpp). Use it when the user asks for a code file, a config/JSON file, an HTML page, a script or a Markdown note instead of a formatted document.',
+    parameters: {
+      type: "object",
+      properties: {
+        filename: { type: "string", description: "File name including extension, e.g. \"index.html\" or \"analysis.py\"." },
+        content: { type: "string", description: "Exact file contents. No markdown fences around the whole file. Max ~60000 characters." },
+      },
+      required: ["filename", "content"],
+    },
+  },
+  {
     name: "save_memory",
     description:
       "Remember a lasting fact or preference about the user (name, location, preferences, people, routines) so you can use it in future conversations.",
@@ -304,6 +407,51 @@ function num(value: unknown): number | undefined {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(n) ? n : undefined;
 }
+
+function strArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.map((v) => (typeof v === "string" ? v : v == null ? "" : String(v)))
+    : [];
+}
+
+/** Rows arrive as arrays of cell strings; anything else is coerced to empty cells. */
+function matrix(value: unknown, maxRows = 4000, maxCols = 40): string[][] {
+  return Array.isArray(value)
+    ? value
+        .slice(0, maxRows)
+        .map((row) => strArray(Array.isArray(row) ? row.slice(0, maxCols) : [row]).map((cell) => cell.slice(0, 800)))
+    : [];
+}
+
+const TEXT_MIME: Record<string, string> = {
+  md: "text/markdown",
+  markdown: "text/markdown",
+  txt: "text/plain",
+  csv: "text/csv",
+  json: "application/json",
+  html: "text/html",
+  htm: "text/html",
+  svg: "image/svg+xml",
+  xml: "application/xml",
+  yml: "text/yaml",
+  yaml: "text/yaml",
+  py: "text/x-python",
+  js: "text/javascript",
+  mjs: "text/javascript",
+  ts: "text/plain",
+  tsx: "text/plain",
+  jsx: "text/plain",
+  sql: "application/sql",
+  css: "text/css",
+  sh: "text/x-sh",
+  java: "text/plain",
+  c: "text/plain",
+  cpp: "text/plain",
+  go: "text/plain",
+  rs: "text/plain",
+  ini: "text/plain",
+  env: "text/plain",
+};
 
 function clip(text: string, max = 48): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -700,6 +848,178 @@ export async function executeTool(
               : {}),
           },
           file: { name, mimeType: "application/pdf", data, bytes: bytes.length, pages },
+        };
+      }
+
+      case "create_docx": {
+        const title = str(args.title) || "J.A.R.V.I.S document";
+        let content = str(args.content);
+        if (!content) return fail("Word", "There is no content for the document.");
+        const truncated = content.length > 20000;
+        if (truncated) content = `${content.slice(0, 20000)}\n\n_(truncated)_`;
+        const subtitle =
+          str(args.subtitle) ||
+          new Intl.DateTimeFormat("en-US", { timeZone: ctx.timeZone, dateStyle: "long" }).format(ctx.now);
+        const { bytes, words } = await buildDocx({ title, subtitle, markdown: content });
+        const name = fileSlug(str(args.filename) || title, "docx", "jarvis-document");
+        return {
+          ok: true,
+          label: `Word document ready: ${clip(name, 40)} · ~${words} words`,
+          result: {
+            delivered: true,
+            file: name,
+            format: "docx",
+            words,
+            bytes: bytes.length,
+            ...(truncated ? { warning: "Content was truncated to 20000 characters." } : {}),
+          },
+          file: {
+            name,
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            data: Buffer.from(bytes).toString("base64"),
+            bytes: bytes.length,
+            detail: `Word · ~${words} ${words === 1 ? "word" : "words"}`,
+          },
+        };
+      }
+
+      case "create_spreadsheet": {
+        const title = str(args.title) || "J.A.R.V.I.S spreadsheet";
+        const format = str(args.format).toLowerCase() === "csv" ? "csv" : "xlsx";
+
+        const sheets: SheetSpec[] = [];
+        if (Array.isArray(args.sheets)) {
+          for (const raw of args.sheets.slice(0, 20)) {
+            const spec = (raw ?? {}) as Record<string, unknown>;
+            sheets.push({
+              name: str(spec.name) || undefined,
+              columns: strArray(spec.columns).map((c) => c.slice(0, 200)),
+              rows: matrix(spec.rows),
+            });
+          }
+        }
+        const singleRows = matrix(args.rows);
+        if (singleRows.length || strArray(args.columns).length) {
+          sheets.unshift({
+            name: str(args.sheet_name) || undefined,
+            columns: strArray(args.columns).map((c) => c.slice(0, 200)),
+            rows: singleRows,
+          });
+        }
+        const usable = sheets.filter((sh) => sh.rows.length || (sh.columns?.length ?? 0) > 0);
+        if (usable.length === 0) {
+          return fail("Excel", "There is no table data to put in the file.");
+        }
+
+        if (format === "csv") {
+          const first = usable[0];
+          const bytes = buildCsv({ columns: first.columns, rows: first.rows });
+          const name = fileSlug(str(args.filename) || title, "csv", "jarvis-data");
+          return {
+            ok: true,
+            label: `CSV ready: ${clip(name, 40)} · ${first.rows.length} rows`,
+            result: { delivered: true, file: name, format: "csv", rows: first.rows.length, bytes: bytes.length },
+            file: {
+              name,
+              mimeType: "text/csv",
+              data: Buffer.from(bytes).toString("base64"),
+              bytes: bytes.length,
+              detail: `CSV · ${first.rows.length} ${first.rows.length === 1 ? "row" : "rows"}`,
+            },
+          };
+        }
+
+        const { bytes, sheets: sheetCount, rows } = await buildWorkbook({ title, sheets: usable });
+        const name = fileSlug(str(args.filename) || title, "xlsx", "jarvis-workbook");
+        return {
+          ok: true,
+          label: `Excel ready: ${clip(name, 40)} · ${sheetCount} ${sheetCount === 1 ? "sheet" : "sheets"} · ${rows} rows`,
+          result: {
+            delivered: true,
+            file: name,
+            format: "xlsx",
+            sheets: sheetCount,
+            rows,
+            bytes: bytes.length,
+          },
+          file: {
+            name,
+            mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            data: Buffer.from(bytes).toString("base64"),
+            bytes: bytes.length,
+            detail: `Excel · ${sheetCount} ${sheetCount === 1 ? "sheet" : "sheets"} · ${rows} rows`,
+          },
+        };
+      }
+
+      case "create_pptx": {
+        const title = str(args.title) || "J.A.R.V.I.S presentation";
+        const rawSlides = Array.isArray(args.slides) ? args.slides.slice(0, 40) : [];
+        const slides: SlideSpec[] = rawSlides.map((raw) => {
+          const spec = (raw ?? {}) as Record<string, unknown>;
+          return {
+            title: str(spec.title) || undefined,
+            bullets: strArray(spec.bullets).map((b) => b.slice(0, 300)).slice(0, 16),
+            notes: str(spec.notes) || undefined,
+          };
+        });
+        if (slides.length === 0) return fail("Slides", "There are no slides to build.");
+
+        const subtitle =
+          str(args.subtitle) ||
+          new Intl.DateTimeFormat("en-US", { timeZone: ctx.timeZone, dateStyle: "long" }).format(ctx.now);
+        const { bytes, slides: slideCount } = await buildSlides({ title, subtitle, slides });
+        const name = fileSlug(str(args.filename) || title, "pptx", "jarvis-presentation");
+        return {
+          ok: true,
+          label: `Presentation ready: ${clip(name, 40)} · ${slideCount} slides`,
+          result: { delivered: true, file: name, format: "pptx", slides: slideCount, bytes: bytes.length },
+          file: {
+            name,
+            mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            data: Buffer.from(bytes).toString("base64"),
+            bytes: bytes.length,
+            detail: `PowerPoint · ${slideCount} ${slideCount === 1 ? "slide" : "slides"}`,
+          },
+        };
+      }
+
+      case "create_text_file": {
+        const requested = str(args.filename) || "jarvis-file.txt";
+        let content = typeof args.content === "string" ? args.content : str(args.content);
+        if (!content) return fail("File", "There is no content for the file.");
+        const truncated = content.length > 60000;
+        if (truncated) content = content.slice(0, 60000);
+
+        const safeBase = requested.replace(/[\/\\]/g, "-").replace(/[^a-zA-Z0-9 ._-]/g, "").trim().slice(0, 60);
+        const dot = safeBase.lastIndexOf(".");
+        const ext = dot > 0 ? safeBase.slice(dot + 1).toLowerCase() : "";
+        if (!TEXT_MIME[ext]) {
+          return fail(
+            "File",
+            `Unsupported file type "${ext || "(none)"}". Use .md, .txt, .csv, .json, .html, .svg, .xml, .yml or a source extension, or use create_docx / create_spreadsheet / create_pptx / create_pdf instead.`,
+          );
+        }
+
+        const name = safeBase;
+        const bytes = Buffer.from(content, "utf8");
+        return {
+          ok: true,
+          label: `File ready: ${clip(name, 40)} · ${bytes.length} bytes`,
+          result: {
+            delivered: true,
+            file: name,
+            format: ext,
+            bytes: bytes.length,
+            ...(truncated ? { warning: "Content was truncated to 60000 characters." } : {}),
+          },
+          file: {
+            name,
+            mimeType: TEXT_MIME[ext],
+            data: bytes.toString("base64"),
+            bytes: bytes.length,
+            detail: `${ext.toUpperCase()} file`,
+          },
         };
       }
 

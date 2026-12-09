@@ -416,7 +416,14 @@ export default function Jarvis() {
               ...m,
               files: [
                 ...(m.files ?? []),
-                { name: ev.name, mimeType: ev.mimeType, data: ev.data, bytes: ev.bytes, pages: ev.pages },
+                {
+                  name: ev.name,
+                  mimeType: ev.mimeType,
+                  data: ev.data,
+                  bytes: ev.bytes,
+                  pages: ev.pages,
+                  detail: ev.detail,
+                },
               ],
             }));
             break;

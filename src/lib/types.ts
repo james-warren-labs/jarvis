@@ -8,6 +8,8 @@ export type GeneratedFile = {
   data: string;
   bytes: number;
   pages?: number;
+  /** Short summary under the name, e.g. "Excel · 2 sheets · 18 rows". */
+  detail?: string;
 };
 
 export type ChatMessage = {
@@ -101,7 +103,15 @@ export type ChatEvent =
   | ({ type: "tool" } & ToolChip)
   | { type: "action"; action: "timer"; id?: string; seconds: number; label: string; endsAt?: number }
   | { type: "action"; action: "open"; url: string; label: string }
-  | { type: "file"; name: string; mimeType: string; data: string; bytes: number; pages?: number }
+  | {
+      type: "file";
+      name: string;
+      mimeType: string;
+      data: string;
+      bytes: number;
+      pages?: number;
+      detail?: string;
+    }
   | { type: "changed"; scope: DataScope }
   | { type: "sources"; sources: SourceLink[] }
   | { type: "error"; message: string }
