@@ -19,7 +19,7 @@ import { buildSystemPrompt } from "@/lib/prompt";
 import { executeTool, FUNCTION_DECLARATIONS } from "@/lib/tools";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 180;
 
 type ChatBody = {
   message?: string;
