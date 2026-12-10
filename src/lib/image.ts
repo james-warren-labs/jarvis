@@ -278,7 +278,12 @@ export async function hordeDiagnostics(): Promise<Record<string, unknown>> {
   return out;
 }
 
-async function submit(prompt: string, size: ImageSize, signal?: AbortSignal): Promise<string> {
+async function submit(
+  prompt: string,
+  size: ImageSize,
+  signal?: AbortSignal,
+  extra: Record<string, unknown> = {},
+): Promise<string> {
   const { width, height } = SIZES[size];
   const res = await hordeFetch("/generate/async", {
     method: "POST",
@@ -300,6 +305,7 @@ async function submit(prompt: string, size: ImageSize, signal?: AbortSignal): Pr
       trusted_workers: false,
       slow_workers: true,
       replacement_filter: true,
+      ...extra,
     }),
   });
 
@@ -430,8 +436,11 @@ export async function generateImage(
  * helpers `generateImage()` uses, but as separate short requests, so a busy
  * Horde queue can never hang a health check the way a full render would.
  */
-export async function probeSubmit(prompt: string): Promise<string> {
-  return submit(prompt, "square");
+export async function probeSubmit(
+  prompt: string,
+  extra: Record<string, unknown> = {},
+): Promise<string> {
+  return submit(prompt, "square", undefined, extra);
 }
 
 export async function probeCheck(id: string): Promise<Record<string, unknown>> {
