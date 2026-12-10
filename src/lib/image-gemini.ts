@@ -79,7 +79,7 @@ type GeminiImageResponse = {
 };
 
 /** One `generateContent` call to one image model. Throws on anything unusable. */
-async function callModel(
+export async function callModel(
   model: string,
   prompt: string,
   aspect: ImageAspect,

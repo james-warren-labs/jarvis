@@ -1,5 +1,5 @@
 import { getApiKey } from "@/lib/gemini";
-import { generateGeminiImage } from "@/lib/image-gemini";
+import { callModel, geminiImageModels, generateGeminiImage } from "@/lib/image-gemini";
 import { hordeDiagnostics, probeCheck, probeCollect, probeSubmit } from "@/lib/image";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +46,28 @@ export async function GET(request: Request) {
         (m) => /image|imagen/i.test(m.name ?? "") || (m.output ?? []).includes("IMAGE"),
       );
       return Response.json({ ok: res.ok, status: res.status, count: models.length, image });
+    }
+
+    if (params.get("models2") === "1") {
+      // Per-model image attempt: free-tier quotas are per model, so a 429 on
+      // one model says nothing about the others.
+      const prompt = "a single ripe red apple on a wooden table, soft studio lighting, photorealistic";
+      const results = [];
+      for (const model of geminiImageModels()) {
+        const t0 = Date.now();
+        try {
+          const r = await callModel(model, prompt, "square", { timeoutMs: 60_000 });
+          results.push({ model, ok: true, ms: Date.now() - t0, bytes: r.bytes.length, mimeType: r.mimeType });
+        } catch (error) {
+          results.push({
+            model,
+            ok: false,
+            ms: Date.now() - t0,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      return Response.json({ ok: results.some((r) => r.ok), stage: "models2", results });
     }
 
     if (params.get("gemini") === "1") {
