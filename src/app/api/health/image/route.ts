@@ -1,3 +1,4 @@
+import { getApiKey } from "@/lib/gemini";
 import { hordeDiagnostics, probeCheck, probeCollect, probeSubmit } from "@/lib/image";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,32 @@ export async function GET(request: Request) {
   const started0 = Date.now();
 
   try {
+    if (params.get("models") === "1") {
+      // Which image-capable models does this Gemini key actually see?
+      const key = getApiKey();
+      if (!key) return Response.json({ ok: false, error: "GEMINI_API_KEY is not set." });
+      const base = (
+        process.env.GEMINI_API_BASE_URL?.trim() ||
+        "https://generativelanguage.googleapis.com/v1beta/models"
+      ).replace(/\/+$/, "");
+      const res = await fetch(`${base}?key=${encodeURIComponent(key)}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        models?: { name?: string; supportedGenerationMethods?: string[]; outputModalities?: string[] }[];
+      };
+      const models = (data.models ?? []).map((m) => ({
+        name: m.name,
+        methods: m.supportedGenerationMethods ?? [],
+        output: m.outputModalities ?? null,
+      }));
+      const image = models.filter(
+        (m) => /image|imagen/i.test(m.name ?? "") || (m.output ?? []).includes("IMAGE"),
+      );
+      return Response.json({ ok: res.ok, status: res.status, count: models.length, image });
+    }
+
     if (params.get("run") === "1") {
       const kudos = Number(params.get("kudos"));
       const id = await probeSubmit(
