@@ -19,7 +19,6 @@ import {
   FileText,
   Presentation,
   Globe,
-  Image as ImageIcon,
   ListTodo,
   Mic,
   Newspaper,
@@ -39,7 +38,6 @@ const SUGGESTIONS = [
   "Add a task: call the dentist tomorrow",
   "Set a timer for 10 minutes",
   "Give me the latest news about AI",
-  "Generate an image of a cyberpunk cat astronaut",
   "Make a 6-slide deck on renewable energy",
   "Open YouTube and search for lo-fi music",
   "Translate “good morning, how are you?” to Hindi, Spanish and French",
@@ -75,8 +73,6 @@ function toolIcon(name: string) {
       return <Timer className={cls} />;
     case "open_website":
       return <ExternalLink className={cls} />;
-    case "create_image":
-      return <ImageIcon className={cls} />;
     case "create_docx":
     case "create_spreadsheet":
     case "create_pptx":
@@ -116,7 +112,6 @@ function fileKind(file: GeneratedFile): { label: string; Icon: typeof FileText }
   if (mime.includes("spreadsheetml") || mime === "text/csv") return { label: "Excel", Icon: FileSpreadsheet };
   if (mime.includes("presentationml")) return { label: "PowerPoint", Icon: Presentation };
   if (mime === "application/json" || ext === "json") return { label: "JSON", Icon: FileJson };
-  if (mime.startsWith("image/")) return { label: "Image", Icon: ImageIcon };
   if (ext === "md" || ext === "markdown") return { label: "Markdown", Icon: FileText };
   if (["html", "htm", "xml", "svg"].includes(ext)) return { label: ext.toUpperCase(), Icon: FileCode };
   if (["py", "js", "mjs", "ts", "tsx", "jsx", "sql", "css", "sh", "java", "c", "cpp", "go", "rs"].includes(ext))
@@ -129,38 +124,27 @@ function FileCard({ file }: { file: GeneratedFile }) {
   const href = `data:${file.mimeType};base64,${file.data}`;
   const { label, Icon } = fileKind(file);
   const pages = file.pages ? ` · ${file.pages} ${file.pages === 1 ? "page" : "pages"}` : "";
-  const isImage = file.mimeType.startsWith("image/");
   return (
-    <div className="mt-2 space-y-2">
-      {isImage && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={href}
-          alt={file.name.replace(/\.[a-z0-9]+$/i, "").replace(/-/g, " ")}
-          className="max-h-80 w-full rounded-xl border border-cyan-400/25 bg-black/40 object-contain"
-        />
-      )}
-      <a
-        href={href}
-        download={file.name}
-        className="flex items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 px-3 py-2.5 transition hover:border-cyan-300/50 hover:bg-cyan-400/10"
-        title={`Download ${file.name}`}
-      >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 text-cyan-200">
-          <Icon className="h-4 w-4" />
+    <a
+      href={href}
+      download={file.name}
+      className="mt-2 flex items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 px-3 py-2.5 transition hover:border-cyan-300/50 hover:bg-cyan-400/10"
+      title={`Download ${file.name}`}
+    >
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 text-cyan-200">
+        <Icon className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm text-cyan-50">{file.name}</span>
+        <span className="block truncate text-[11px] text-cyan-200/60">
+          {file.detail ?? `${label}${pages}`} · {formatBytes(file.bytes)}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-cyan-50">{file.name}</span>
-          <span className="block truncate text-[11px] text-cyan-200/60">
-            {file.detail ?? `${label}${pages}`} · {formatBytes(file.bytes)}
-          </span>
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-medium text-cyan-100">
-          <FileDown className="h-3.5 w-3.5" />
-          Download
-        </span>
-      </a>
-    </div>
+      </span>
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-medium text-cyan-100">
+        <FileDown className="h-3.5 w-3.5" />
+        Download
+      </span>
+    </a>
   );
 }
 
