@@ -12,6 +12,16 @@
  * the user what happened instead of hanging the request.
  */
 
+import { setDefaultResultOrder } from "node:dns";
+
+// Some dual-stack hosts hang on the first IPv6 attempt inside AWS Lambda,
+// which looks exactly like "the request never finished". Prefer IPv4.
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {
+  // Older Node versions: ignore.
+}
+
 export class ImageError extends Error {
   status: number;
 
@@ -173,49 +183,98 @@ export async function hordeFetch(path: string, init: RequestInit = {}): Promise<
 }
 
 /** Cheap self-test used by /api/health/image — no key material is returned. */
+type Ping = { base: string; ms: number; status?: number; body?: string; error?: string };
+
+async function pingBase(base: string): Promise<Ping> {
+  const started = Date.now();
+  try {
+    const res = await fetch(`${base}/status/heartbeat`, {
+      headers: { "Client-Agent": CLIENT_AGENT },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
+    return { base, ms: Date.now() - started, status: res.status, body: (await res.text()).slice(0, 160) };
+  } catch (error) {
+    return {
+      base,
+      ms: Date.now() - started,
+      error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+    };
+  }
+}
+
 export async function hordeDiagnostics(): Promise<Record<string, unknown>> {
+  const started = Date.now();
+  // Everything below is parallel and hard-capped, so this endpoint answers in
+  // ~10s worst case — a health probe must never be the thing that hangs.
+  // The control ping separates "this Lambda has no egress at all" from
+  // "the Horde specifically is blocking us".
+  const control = fetch("https://api.github.com/zen", {
+    headers: { "Client-Agent": CLIENT_AGENT },
+    cache: "no-store",
+    signal: AbortSignal.timeout(4_000),
+  }).then(
+    async (res) => ({ ms: 0, status: res.status, body: (await res.text()).slice(0, 60) }),
+    (error: unknown) => ({ error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }),
+  );
+  const [pings, controlPing] = await Promise.all([Promise.all(BASES.map(pingBase)), control]);
+  const alive = pings.find((p) => p.status === 200);
+
   const out: Record<string, unknown> = {
     bases: BASES,
     keyConfigured: imageConfigured(),
     keyLength: hordeKey().length,
     anonymous: !imageConfigured(),
+    pings,
+    controlPing,
+    reachable: Boolean(alive),
+    tookMs: Date.now() - started,
+  };
+  if (!alive) return out;
+
+  const call = async (path: string, init: RequestInit = {}, ms = 6_000) => {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`${alive.base}${path}`, {
+        ...init,
+        headers: {
+          apikey: hordeKey(),
+          "Client-Agent": CLIENT_AGENT,
+          "Content-Type": "application/json",
+          ...(init.headers as Record<string, string> | undefined),
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(ms),
+      });
+      return { ms: Date.now() - t0, status: res.status, body: (await res.text()).slice(0, 300) };
+    } catch (error) {
+      return { ms: Date.now() - t0, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
+    }
   };
 
-  try {
-    const hb = await hordeFetch("/status/heartbeat", { signal: AbortSignal.timeout(8_000) });
-    out.heartbeat = { status: hb.status, body: (await hb.text()).slice(0, 200) };
-  } catch (error) {
-    out.heartbeat = { error: error instanceof Error ? error.message : String(error) };
-  }
-
-  if (imageConfigured()) {
-    try {
-      const user = await hordeFetch("/find_user", { signal: AbortSignal.timeout(8_000) });
-      out.user = { status: user.status, body: (await user.text()).slice(0, 300) };
-    } catch (error) {
-      out.user = { error: error instanceof Error ? error.message : String(error) };
-    }
-  }
-
   // `dry_run` validates the exact submit body without queueing a job.
-  try {
-    const probe = await hordeFetch("/generate/async", {
-      method: "POST",
-      signal: AbortSignal.timeout(10_000),
-      body: JSON.stringify({
-        prompt: "healthcheck",
-        params: { width: 512, height: 512, steps: 20, cfg_scale: 7, sampler_name: "k_euler_a", n: 1 },
-        nsfw: false,
-        censor_nsfw: true,
-        r2: true,
-        dry_run: true,
-      }),
-    });
-    out.submitProbe = { status: probe.status, body: (await probe.text()).slice(0, 300) };
-  } catch (error) {
-    out.submitProbe = { error: error instanceof Error ? error.message : String(error) };
-  }
+  const [user, submitProbe] = await Promise.all([
+    imageConfigured() ? call("/find_user") : Promise.resolve(undefined),
+    call(
+      "/generate/async",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          prompt: "healthcheck",
+          params: { width: 512, height: 512, steps: 20, cfg_scale: 7, sampler_name: "k_euler_a", n: 1 },
+          nsfw: false,
+          censor_nsfw: true,
+          r2: true,
+          dry_run: true,
+        }),
+      },
+      6_000,
+    ),
+  ]);
+  if (user) out.user = user;
+  out.submitProbe = submitProbe;
 
+  out.tookMs = Date.now() - started;
   return out;
 }
 
