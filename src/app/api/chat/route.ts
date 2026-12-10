@@ -207,6 +207,11 @@ export async function POST(req: Request) {
 
       send({ type: "meta", conversationId });
 
+      // Long tools (a Horde image takes 30-90s) must never leave the stream
+      // silent: proxies and some browsers drop a response body that sends
+      // nothing for a minute, which looks exactly like "it just stopped".
+      const keepalive = setInterval(() => send({ type: "keepalive" }), 10_000);
+
       try {
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           let parts: GeminiPart[] = [];
@@ -300,6 +305,7 @@ export async function POST(req: Request) {
           send({ type: "error", message });
         }
       } finally {
+        clearInterval(keepalive);
         try {
           if (fullText.trim() || chips.length) {
             const meta: MessageMeta = {
