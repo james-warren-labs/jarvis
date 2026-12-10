@@ -1,4 +1,4 @@
-import { generateImage, hordeDiagnostics } from "@/lib/image";
+import { hordeDiagnostics, probeCheck, probeCollect, probeSubmit } from "@/lib/image";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 150;
@@ -9,38 +9,36 @@ export const maxDuration = 150;
  * length and the Stable Horde's own replies, so a deployment can be debugged
  * from a browser.
  *
- * `?run=1` additionally performs one real generation through the exact same
- * code path the `create_image` tool uses, which isolates "the Horde client is
- * broken" from "the chat plumbing is broken".
+ * Every stage is a separate short request so nothing here can hang:
+ *   (no params)   network + key + `dry_run` submit probe
+ *   ?run=1        actually queue a job, returns its id
+ *   ?job=<id>     check/collect that job (queue position, then the real image)
  */
 export async function GET(request: Request) {
   const started = Date.now();
-  const run = new URL(request.url).searchParams.get("run") === "1";
+  const params = new URL(request.url).searchParams;
+  const started0 = Date.now();
 
-  if (run) {
-    try {
-      const result = await generateImage(
+  try {
+    if (params.get("run") === "1") {
+      const id = await probeSubmit(
         "a single ripe red apple on a wooden table, soft studio lighting, photorealistic",
-        { size: "square", timeoutMs: 120_000 },
       );
-      return Response.json({
-        ok: true,
-        ran: true,
-        tookMs: Date.now() - started,
-        bytes: result.bytes.length,
-        mimeType: result.mimeType,
-        model: result.model,
-        anonymous: result.anonymous,
-        waitedMs: result.waitedMs,
-      });
-    } catch (error) {
-      return Response.json({
-        ok: false,
-        ran: true,
-        tookMs: Date.now() - started,
-        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-      });
+      return Response.json({ ok: true, stage: "submit", id, tookMs: Date.now() - started });
     }
+
+    const job = params.get("job");
+    if (job) {
+      const check = await probeCheck(job);
+      const collect = params.get("collect") === "1" ? await probeCollect(job) : undefined;
+      return Response.json({ ok: true, stage: "job", id: job, tookMs: Date.now() - started, check, collect });
+    }
+  } catch (error) {
+    return Response.json({
+      ok: false,
+      tookMs: Date.now() - started0,
+      error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+    });
   }
 
   const diagnostics = await hordeDiagnostics();
