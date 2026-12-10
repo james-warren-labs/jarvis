@@ -424,3 +424,39 @@ export async function generateImage(
     waitedMs: Date.now() - started,
   };
 }
+
+/**
+ * Probe hooks for /api/health/image. They call exactly the same private
+ * helpers `generateImage()` uses, but as separate short requests, so a busy
+ * Horde queue can never hang a health check the way a full render would.
+ */
+export async function probeSubmit(prompt: string): Promise<string> {
+  return submit(prompt, "square");
+}
+
+export async function probeCheck(id: string): Promise<Record<string, unknown>> {
+  const res = await hordeFetch(`/generate/check/${encodeURIComponent(id)}`);
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: res.status, ...body };
+}
+
+export async function probeCollect(id: string): Promise<Record<string, unknown>> {
+  const res = await hordeFetch(`/generate/status/${encodeURIComponent(id)}`);
+  if (!res.ok) return { status: res.status, body: (await res.text().catch(() => "")).slice(0, 240) };
+  const data = (await res.json()) as { done?: boolean; faulted?: boolean; message?: string; generations?: Generation[] };
+  const gens = data.generations ?? [];
+  const gen = gens.find((g) => g.img && !g.censored);
+  if (!gen) {
+    return {
+      done: data.done,
+      faulted: data.faulted,
+      message: data.message,
+      censored: gens.some((g) => g.censored),
+      generations: gens.length,
+    };
+  }
+  const bytes = await fetchImage(gen);
+  const mimeType =
+    bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff ? "image/jpeg" : bytes[0] === 0x52 ? "image/webp" : "image/gif";
+  return { ok: true, bytes: bytes.length, mimeType, model: gen.model, worker: gen.worker_name };
+}
