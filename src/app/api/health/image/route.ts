@@ -21,8 +21,10 @@ export async function GET(request: Request) {
 
   try {
     if (params.get("run") === "1") {
+      const kudos = Number(params.get("kudos"));
       const id = await probeSubmit(
         "a single ripe red apple on a wooden table, soft studio lighting, photorealistic",
+        Number.isFinite(kudos) && kudos > 0 ? { kudos } : {},
       );
       return Response.json({ ok: true, stage: "submit", id, tookMs: Date.now() - started });
     }
