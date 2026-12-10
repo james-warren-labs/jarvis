@@ -36,7 +36,15 @@ export type ImageResult = {
   waitedMs: number;
 };
 
-const BASE = (process.env.HORDE_API_BASE?.trim() || "https://stablehorde.net/api/v2").replace(/\/$/, "");
+/** Canonical host first; stablehorde.net kept as a fallback for older setups. */
+const BASES = [
+  process.env.HORDE_API_BASE?.trim(),
+  "https://aihorde.net/api/v2",
+  "https://stablehorde.net/api/v2",
+]
+  .filter((b): b is string => Boolean(b))
+  .map((b) => b.replace(/\/$/, ""));
+
 const ANONYMOUS_KEY = "0000000000";
 const CLIENT_AGENT = "JARVIS:1.0.0:github.com/james-warren-labs/jarvis";
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -120,18 +128,85 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function hordeFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(`${BASE}${path}`, {
-    ...init,
-    headers: {
-      apikey: hordeKey(),
-      "Client-Agent": CLIENT_AGENT,
-      "Content-Type": "application/json",
-      ...(init.headers as Record<string, string> | undefined),
-    },
-    cache: "no-store",
-    signal: init.signal ?? undefined,
-  });
+/** Hosts that signal "wrong URL / wrong method" rather than a real rejection. */
+const HOST_PROBLEM_STATUSES = new Set([301, 302, 307, 308, 404, 405, 421, 501, 502, 503]);
+
+export async function hordeFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  let lastError: unknown = null;
+  for (const base of BASES) {
+    try {
+      const res = await fetch(`${base}${path}`, {
+        ...init,
+        headers: {
+          apikey: hordeKey(),
+          "Client-Agent": CLIENT_AGENT,
+          "Content-Type": "application/json",
+          ...(init.headers as Record<string, string> | undefined),
+        },
+        cache: "no-store",
+        signal: init.signal ?? undefined,
+      });
+      // Only fall through to the next host when this one looks broken, so a real
+      // 400/401 from the Horde is returned to the caller untouched.
+      if (HOST_PROBLEM_STATUSES.has(res.status) && base !== BASES[BASES.length - 1]) {
+        lastError = new Error(`${base} responded ${res.status}`);
+        continue;
+      }
+      return res;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new ImageError(
+    `Could not reach the Stable Horde (${lastError instanceof Error ? lastError.message : "network error"}).`,
+    502,
+  );
+}
+
+/** Cheap self-test used by /api/health/image — no key material is returned. */
+export async function hordeDiagnostics(): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {
+    bases: BASES,
+    keyConfigured: imageConfigured(),
+    keyLength: hordeKey().length,
+    anonymous: !imageConfigured(),
+  };
+
+  try {
+    const hb = await hordeFetch("/status/heartbeat");
+    out.heartbeat = { status: hb.status, body: (await hb.text()).slice(0, 200) };
+  } catch (error) {
+    out.heartbeat = { error: error instanceof Error ? error.message : String(error) };
+  }
+
+  if (imageConfigured()) {
+    try {
+      const user = await hordeFetch("/find_user");
+      out.user = { status: user.status, body: (await user.text()).slice(0, 300) };
+    } catch (error) {
+      out.user = { error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  // `dry_run` validates the exact submit body without queueing a job.
+  try {
+    const probe = await hordeFetch("/generate/async", {
+      method: "POST",
+      body: JSON.stringify({
+        prompt: "healthcheck",
+        params: { width: 512, height: 512, steps: 20, cfg_scale: 7, sampler_name: "k_euler_a", n: 1 },
+        nsfw: false,
+        censor_nsfw: true,
+        r2: true,
+        dry_run: true,
+      }),
+    });
+    out.submitProbe = { status: probe.status, body: (await probe.text()).slice(0, 300) };
+  } catch (error) {
+    out.submitProbe = { error: error instanceof Error ? error.message : String(error) };
+  }
+
+  return out;
 }
 
 async function submit(prompt: string, size: ImageSize, signal?: AbortSignal): Promise<string> {
