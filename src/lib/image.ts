@@ -110,6 +110,12 @@ function detectMime(bytes: Uint8Array): string {
   return "image/webp";
 }
 
+/** Caller cancellation + a hard per-request timeout, combined. */
+function withTimeout(signal: AbortSignal | null | undefined, ms: number): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -144,7 +150,8 @@ export async function hordeFetch(path: string, init: RequestInit = {}): Promise<
           ...(init.headers as Record<string, string> | undefined),
         },
         cache: "no-store",
-        signal: init.signal ?? undefined,
+        // A hanging socket is the difference between a slow render and a dead turn.
+        signal: withTimeout(init.signal as AbortSignal | null | undefined, 20_000),
       });
       // Only fall through to the next host when this one looks broken, so a real
       // 400/401 from the Horde is returned to the caller untouched.
@@ -154,6 +161,8 @@ export async function hordeFetch(path: string, init: RequestInit = {}): Promise<
       }
       return res;
     } catch (error) {
+      const caller = init.signal as AbortSignal | null | undefined;
+      if (caller?.aborted) throw new ImageError("Image generation was cancelled.", 499);
       lastError = error;
     }
   }
@@ -173,7 +182,7 @@ export async function hordeDiagnostics(): Promise<Record<string, unknown>> {
   };
 
   try {
-    const hb = await hordeFetch("/status/heartbeat");
+    const hb = await hordeFetch("/status/heartbeat", { signal: AbortSignal.timeout(8_000) });
     out.heartbeat = { status: hb.status, body: (await hb.text()).slice(0, 200) };
   } catch (error) {
     out.heartbeat = { error: error instanceof Error ? error.message : String(error) };
@@ -181,7 +190,7 @@ export async function hordeDiagnostics(): Promise<Record<string, unknown>> {
 
   if (imageConfigured()) {
     try {
-      const user = await hordeFetch("/find_user");
+      const user = await hordeFetch("/find_user", { signal: AbortSignal.timeout(8_000) });
       out.user = { status: user.status, body: (await user.text()).slice(0, 300) };
     } catch (error) {
       out.user = { error: error instanceof Error ? error.message : String(error) };
@@ -192,6 +201,7 @@ export async function hordeDiagnostics(): Promise<Record<string, unknown>> {
   try {
     const probe = await hordeFetch("/generate/async", {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({
         prompt: "healthcheck",
         params: { width: 512, height: 512, steps: 20, cfg_scale: 7, sampler_name: "k_euler_a", n: 1 },
@@ -292,7 +302,7 @@ async function fetchImage(gen: Generation, signal?: AbortSignal): Promise<Uint8A
   if (!img) throw new ImageError("The Stable Horde returned an empty image.", 502);
 
   if (img.startsWith("http")) {
-    const res = await fetch(img, { signal, cache: "no-store" });
+    const res = await fetch(img, { signal: withTimeout(signal, 30_000), cache: "no-store" });
     if (!res.ok) throw new ImageError(`Could not download the generated image (${res.status}).`, 502);
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.length === 0) throw new ImageError("The generated image was empty.", 502);
