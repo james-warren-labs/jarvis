@@ -28,7 +28,7 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   | `create_spreadsheet` | `.xlsx`, `.csv` | `src/lib/sheet.ts` (`exceljs`) | budgets, marksheets, timetables, trackers, inventories — multi-tab, styled headers, frozen row, autofilter, real numbers |
   | `create_pptx` | `.pptx` | `src/lib/slides.ts` (`pptxgenjs`) | decks: 16:9 cover, section dividers, auto-split bullets, speaker notes, slide numbers |
   | `create_text_file` | `.md` `.txt` `.csv` `.json` `.html` `.svg` `.xml` `.yml` + source code | built-in | code, configs, JSON, HTML pages, Markdown notes |
-  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image.ts` (Stable Horde) | pictures, art, posters, logo concepts, wallpapers — shown inline with a Download button |
+  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image-gemini.ts` (Gemini), `src/lib/image.ts` (Horde fallback) | pictures, art, posters, logo concepts, wallpapers — shown inline with a Download button |
 
   Every file arrives as base64 over the existing chat stream, so downloads work on phone and desktop with no storage backend. PDFs use the standard fonts and are Latin/WinAnsi only; the Word, Excel, PowerPoint and text writers are fully Unicode (Hindi, emoji, ₹ all fine).
 - **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
@@ -109,7 +109,8 @@ Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with 
 │       ├── docx.ts                # Word (.docx) document writer
 │       ├── filenames.ts           # Download filename slugs + file size formatter
 │       ├── gemini.ts              # Gemini REST streaming & grounded search client
-│       ├── image.ts               # Stable Horde text-to-image client
+│       ├── image.ts               # text-to-image entry point + Stable Horde fallback
+│       ├── image-gemini.ts        # Gemini image generation (primary provider)
 │       ├── pdf.ts                 # Dependency-free PDF 1.4 document writer
 │       ├── sheet.ts               # Excel (.xlsx) workbook + CSV writer
 │       ├── slides.ts              # PowerPoint (.pptx) deck writer
@@ -146,7 +147,8 @@ Create a `.env.local` file for local development (see `.env.example`):
 | `DATABASE_URL` | **Yes** | PostgreSQL connection string (e.g. `postgresql://user:pass@host:5432/db?sslmode=require`). |
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) with the Generative Language API enabled. |
 | `GEMINI_MODEL` | No | Override the primary Gemini model (defaults to `gemini-2.5-flash`). |
-| `HORDE_API_KEY` | No | Stable Horde API key (stablehorde.net) for `create_image`. Optional — without it images generate on the anonymous, slower queue. |
+| `GEMINI_IMAGE_MODEL` | No | Pins the Gemini image model (default: first of `gemini-3.1-flash-image`, `gemini-2.5-flash-image`, `gemini-3-pro-image` the key can use). |
+| `HORDE_API_KEY` | No | Optional Stable Horde (stablehorde.net) fallback for `create_image`. Its queue is crowd-sourced and can run into minutes, so Gemini is preferred. |
 | `GEMINI_TTS_MODEL` | No | Override the Gemini TTS model used for Neural TTS mode (defaults to `gemini-2.5-flash-preview-tts`). |
 | `GEMINI_API_BASE_URL` | No | Override the Gemini REST endpoint base URL (defaults to `https://generativelanguage.googleapis.com/v1beta/models`). |
 | `JARVIS_PASSCODE` | No | Optional passcode to lock the JARVIS UI and `/api/*` behind an HMAC-signed session cookie. |

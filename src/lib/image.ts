@@ -14,6 +14,8 @@
 
 import { setDefaultResultOrder } from "node:dns";
 
+import { GeminiImageError, geminiImageConfigured, generateGeminiImage } from "./image-gemini";
+
 // Some dual-stack hosts hang on the first IPv6 attempt inside AWS Lambda,
 // which looks exactly like "the request never finished". Prefer IPv4.
 try {
@@ -382,7 +384,8 @@ async function fetchImage(gen: Generation, signal?: AbortSignal): Promise<Uint8A
   return bytes;
 }
 
-export async function generateImage(
+/** Generates one image on the Stable Horde queue (slow: minutes, not seconds). */
+export async function generateImageWithHorde(
   prompt: string,
   opts: { signal?: AbortSignal; size?: ImageSize; timeoutMs?: number } = {},
 ): Promise<ImageResult> {
@@ -468,4 +471,66 @@ export async function probeCollect(id: string): Promise<Record<string, unknown>>
   const mimeType =
     bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff ? "image/jpeg" : bytes[0] === 0x52 ? "image/webp" : "image/gif";
   return { ok: true, bytes: bytes.length, mimeType, model: gen.model, worker: gen.worker_name };
+}
+
+/**
+ * Public entry point used by the `create_image` tool.
+ *
+ * Gemini first: it answers in seconds, which is what a chat turn can afford.
+ * The Stable Horde stays as a fallback for the case where Gemini is not
+ * configured or fails, but its queue is measured in minutes, so it only gets
+ * whatever time is left.
+ */
+export async function generateImage(
+  prompt: string,
+  opts: { signal?: AbortSignal; size?: ImageSize; timeoutMs?: number } = {},
+): Promise<ImageResult> {
+  const trimmed = prompt.trim().slice(0, 1200);
+  if (!trimmed) throw new ImageError("An image prompt is required.", 400);
+
+  const started = Date.now();
+  const budget = opts.timeoutMs ?? 110_000;
+  const size = opts.size && SIZES[opts.size] ? opts.size : "square";
+  let geminiError: string | undefined;
+
+  if (geminiImageConfigured()) {
+    try {
+      const result = await generateGeminiImage(trimmed, {
+        size,
+        signal: opts.signal,
+        timeoutMs: Math.min(budget, 80_000),
+      });
+      return {
+        bytes: result.bytes,
+        mimeType: result.mimeType,
+        model: result.model,
+        anonymous: false,
+        waitedMs: Date.now() - started,
+      };
+    } catch (error) {
+      if (error instanceof GeminiImageError && error.status === 499) throw error;
+      if (opts.signal?.aborted) throw new ImageError("Image generation was cancelled.", 499);
+      geminiError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  const remaining = budget - (Date.now() - started);
+  if (remaining < 20_000) {
+    throw new ImageError(geminiError ?? "Image generation failed.", 502);
+  }
+
+  try {
+    return await generateImageWithHorde(trimmed, {
+      signal: opts.signal,
+      size,
+      timeoutMs: Math.min(remaining, 60_000),
+    });
+  } catch (error) {
+    if (error instanceof ImageError && error.status === 499) throw error;
+    const hordeError = error instanceof Error ? error.message : String(error);
+    throw new ImageError(
+      geminiError ? `${geminiError} The Stable Horde backup also failed: ${hordeError}` : hordeError,
+      502,
+    );
+  }
 }

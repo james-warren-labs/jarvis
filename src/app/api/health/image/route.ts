@@ -1,4 +1,5 @@
 import { getApiKey } from "@/lib/gemini";
+import { generateGeminiImage } from "@/lib/image-gemini";
 import { hordeDiagnostics, probeCheck, probeCollect, probeSubmit } from "@/lib/image";
 
 export const dynamic = "force-dynamic";
@@ -45,6 +46,23 @@ export async function GET(request: Request) {
         (m) => /image|imagen/i.test(m.name ?? "") || (m.output ?? []).includes("IMAGE"),
       );
       return Response.json({ ok: res.ok, status: res.status, count: models.length, image });
+    }
+
+    if (params.get("gemini") === "1") {
+      // One real Gemini render — the provider `create_image` prefers.
+      const t0 = Date.now();
+      const result = await generateGeminiImage(
+        "a single ripe red apple on a wooden table, soft studio lighting, photorealistic",
+        { size: "square", timeoutMs: 80_000 },
+      );
+      return Response.json({
+        ok: true,
+        stage: "gemini",
+        tookMs: Date.now() - t0,
+        bytes: result.bytes.length,
+        mimeType: result.mimeType,
+        model: result.model,
+      });
     }
 
     if (params.get("run") === "1") {

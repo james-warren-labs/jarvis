@@ -314,7 +314,7 @@ export const FUNCTION_DECLARATIONS = [
   {
     name: "create_image",
     description:
-      'Generate a picture from a text prompt and deliver it in the chat with an inline preview and a download button. Use it whenever the user asks for an image, picture, photo, drawing, illustration, artwork, poster, logo concept, thumbnail or wallpaper. Write a rich visual prompt: subject, setting, lighting, colour palette, artistic style and composition. Do not just describe the image instead of generating it. Generation runs on a shared crowd-sourced queue and usually takes 20 to 90 seconds.',
+      'Generate a picture from a text prompt and deliver it in the chat with an inline preview and a download button. Use it whenever the user asks for an image, picture, photo, drawing, illustration, artwork, poster, logo concept, thumbnail or wallpaper. Write a rich visual prompt: subject, setting, lighting, colour palette, artistic style and composition. Do not just describe the image instead of generating it. Generation usually takes 10 to 30 seconds.',
     parameters: {
       type: "object",
       properties: {
