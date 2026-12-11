@@ -285,11 +285,13 @@ async function submit(
   size: ImageSize,
   signal?: AbortSignal,
   extra: Record<string, unknown> = {},
+  key?: string,
 ): Promise<string> {
   const { width, height } = SIZES[size];
   const res = await hordeFetch("/generate/async", {
     method: "POST",
     signal: signal ?? null,
+    ...(key ? { headers: { apikey: key } } : {}),
     body: JSON.stringify({
       prompt,
       params: {
@@ -446,33 +448,6 @@ export async function probeSubmit(
   return submit(prompt, "square", undefined, extra);
 }
 
-export async function probeCheck(id: string): Promise<Record<string, unknown>> {
-  const res = await hordeFetch(`/generate/check/${encodeURIComponent(id)}`);
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  return { status: res.status, ...body };
-}
-
-export async function probeCollect(id: string): Promise<Record<string, unknown>> {
-  const res = await hordeFetch(`/generate/status/${encodeURIComponent(id)}`);
-  if (!res.ok) return { status: res.status, body: (await res.text().catch(() => "")).slice(0, 240) };
-  const data = (await res.json()) as { done?: boolean; faulted?: boolean; message?: string; generations?: Generation[] };
-  const gens = data.generations ?? [];
-  const gen = gens.find((g) => g.img && !g.censored);
-  if (!gen) {
-    return {
-      done: data.done,
-      faulted: data.faulted,
-      message: data.message,
-      censored: gens.some((g) => g.censored),
-      generations: gens.length,
-    };
-  }
-  const bytes = await fetchImage(gen);
-  const mimeType =
-    bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff ? "image/jpeg" : bytes[0] === 0x52 ? "image/webp" : "image/gif";
-  return { ok: true, bytes: bytes.length, mimeType, model: gen.model, worker: gen.worker_name };
-}
-
 /**
  * Public entry point used by the `create_image` tool.
  *
@@ -533,4 +508,122 @@ export async function generateImage(
       502,
     );
   }
+}
+
+export type ImageJobState = {
+  status: "queued" | "done" | "faulted" | "gone" | "error";
+  /** Where the job sits in the Horde queue, and its own estimate. */
+  queuePosition?: number;
+  waitTime?: number;
+  message?: string;
+  /** Present only when status === "done". */
+  file?: { name?: string; data: string; mimeType: string; bytes: number; model?: string };
+};
+
+const ANON_KEY = "0000000000";
+
+/**
+ * Queues a render and returns immediately. The chat keeps streaming while the
+ * Horde works — the card in the transcript polls `readHordeJob()` from the
+ * browser, because a crowd-sourced queue regularly takes minutes.
+ *
+ * If the account is out of kudos the job is re-submitted anonymously, which is
+ * free but queues lower: better a slower picture than a dead feature.
+ */
+export async function startHordeJob(
+  prompt: string,
+  size: ImageSize = "square",
+): Promise<{ id: string; anonymous: boolean; queuePosition?: number; waitTime?: number }> {
+  const trimmed = prompt.trim().slice(0, 1200);
+  if (!trimmed) throw new ImageError("An image prompt is required.", 400);
+
+  let anonymous = false;
+  let id: string;
+  try {
+    id = await submit(trimmed, size);
+  } catch (error) {
+    const outOfKudos = error instanceof ImageError && (error.status === 402 || error.status === 401);
+    if (!outOfKudos || !imageConfigured()) throw error;
+    anonymous = true;
+    id = await submit(trimmed, size, undefined, {}, ANON_KEY);
+  }
+
+  let queuePosition: number | undefined;
+  let waitTime: number | undefined;
+  try {
+    const check = await checkJob(id);
+    queuePosition = check.queuePosition;
+    waitTime = check.waitTime;
+  } catch {
+    // A failed first check must not lose the job we just queued.
+  }
+  return { id, anonymous, queuePosition, waitTime };
+}
+
+type CheckState = { done: boolean; faulted?: string; queuePosition?: number; waitTime?: number };
+
+async function checkJob(id: string): Promise<CheckState> {
+  const res = await hordeFetch(`/generate/check/${encodeURIComponent(id)}`);
+  if (res.status === 404) throw new ImageError("That render is no longer in the queue.", 404);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new ImageError(friendly(res.status, text), res.status);
+  }
+  const check = (await res.json()) as CheckReply;
+  return {
+    done: Boolean(check.done),
+    faulted: check.faulted ? check.message || "The Stable Horde worker failed on this job." : undefined,
+    queuePosition: check.queue_position,
+    waitTime: check.wait_time,
+  };
+}
+
+/** Polls one queued render; downloads the picture once the Horde says it is done. */
+export async function readHordeJob(id: string, name?: string): Promise<ImageJobState> {
+  let check: CheckState;
+  try {
+    check = await checkJob(id);
+  } catch (error) {
+    if (error instanceof ImageError && error.status === 404) {
+      return { status: "gone", message: "That render expired in the queue. Ask for the picture again." };
+    }
+    return { status: "error", message: error instanceof Error ? error.message : "Could not check that render." };
+  }
+
+  if (check.faulted) return { status: "faulted", message: check.faulted };
+  if (!check.done) {
+    return { status: "queued", queuePosition: check.queuePosition, waitTime: check.waitTime };
+  }
+
+  const res = await hordeFetch(`/generate/status/${encodeURIComponent(id)}`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return { status: "error", message: friendly(res.status, text) };
+  }
+  const status = (await res.json()) as StatusReply;
+  if (status.faulted) {
+    return { status: "faulted", message: status.message || "The Stable Horde job faulted. Try again." };
+  }
+  const generation = (status.generations ?? []).find((g) => g.img && !g.censored);
+  if (!generation) {
+    const censored = (status.generations ?? []).some((g) => g.censored);
+    return {
+      status: "faulted",
+      message: censored
+        ? "The Stable Horde censored this image (it looked unsafe). Try rephrasing the prompt."
+        : "The Stable Horde finished without returning an image. Try again.",
+    };
+  }
+
+  const bytes = await fetchImage(generation);
+  return {
+    status: "done",
+    file: {
+      name,
+      data: Buffer.from(bytes).toString("base64"),
+      mimeType: detectMime(bytes),
+      bytes: bytes.length,
+      model: generation.model,
+    },
+  };
 }
