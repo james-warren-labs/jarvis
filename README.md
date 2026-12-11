@@ -28,7 +28,7 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   | `create_spreadsheet` | `.xlsx`, `.csv` | `src/lib/sheet.ts` (`exceljs`) | budgets, marksheets, timetables, trackers, inventories — multi-tab, styled headers, frozen row, autofilter, real numbers |
   | `create_pptx` | `.pptx` | `src/lib/slides.ts` (`pptxgenjs`) | decks: 16:9 cover, section dividers, auto-split bullets, speaker notes, slide numbers |
   | `create_text_file` | `.md` `.txt` `.csv` `.json` `.html` `.svg` `.xml` `.yml` + source code | built-in | code, configs, JSON, HTML pages, Markdown notes |
-  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image.ts` (OpenAI-compatible image API) | pictures, art, posters, logo concepts, wallpapers — inline preview with a Download button. Only advertised when `OPENAI_API_KEY` is set |
+  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image.ts` (AI/ML API, OpenAI-compatible) | pictures, art, posters, logo concepts, wallpapers — inline preview with a Download button. Only advertised when `OPENAI_API_KEY` is set |
 
   Every file arrives as base64 over the existing chat stream, so downloads work on phone and desktop with no storage backend. PDFs use the standard fonts and are Latin/WinAnsi only; the Word, Excel, PowerPoint and text writers are fully Unicode (Hindi, emoji, ₹ all fine).
 - **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
@@ -107,7 +107,7 @@ Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with 
 │       ├── brand.ts               # Public model label shown in the header badge
 │       ├── calc.ts                # Safe math expression parser/evaluator
 │       ├── docx.ts                # Word (.docx) document writer
-│       ├── image.ts               # OpenAI-compatible image generation (OpenAI / OpenRouter)
+│       ├── image.ts               # image generation (AI/ML API, OpenAI-compatible)
 │       ├── filenames.ts           # Download filename slugs + file size formatter
 │       ├── gemini.ts              # Gemini REST streaming & grounded search client
 │       ├── pdf.ts                 # Dependency-free PDF 1.4 document writer
@@ -146,9 +146,9 @@ Create a `.env.local` file for local development (see `.env.example`):
 | `DATABASE_URL` | **Yes** | PostgreSQL connection string (e.g. `postgresql://user:pass@host:5432/db?sslmode=require`). |
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) with the Generative Language API enabled. |
 | `GEMINI_MODEL` | No | Override the primary Gemini model (defaults to `gemini-2.5-flash`). |
-| `OPENAI_API_KEY` | No | Optional image API key for `create_image` (OpenAI or any OpenAI-compatible gateway). Without it the tool is not offered to the model. |
-| `OPENAI_BASE_URL` | No | Gateway base URL. Defaults to `https://api.openai.com/v1`, or OpenRouter automatically when the key starts with `sk-or-`. |
-| `OPENAI_IMAGE_MODEL` | No | Pins the image model. Defaults to the first model whose architecture declares image output (`/models`), else `gpt-image-1`. |
+| `IMAGE_API_KEY` | No | Image API key for `create_image` (AI/ML API by default; `AIMLAPI_API_KEY` and the legacy `OPENAI_API_KEY` are accepted too). Without it the tool is not offered to the model. |
+| `IMAGE_BASE_URL` | No | Gateway base URL. Defaults to `https://api.aimlapi.com/v1` (or OpenRouter automatically when the key starts with `sk-or-`). `AIMLAPI_BASE_URL` / `OPENAI_BASE_URL` also work. |
+| `IMAGE_MODEL` | No | Pins the image model (e.g. `dall-e-3`, `flux-pro/v1.1`, `google/gemini-2.5-flash-image`). Defaults to the best image model the key can see in `/models`. |
 | `GEMINI_TTS_MODEL` | No | Override the Gemini TTS model used for Neural TTS mode (defaults to `gemini-2.5-flash-preview-tts`). |
 | `GEMINI_API_BASE_URL` | No | Override the Gemini REST endpoint base URL (defaults to `https://generativelanguage.googleapis.com/v1beta/models`). |
 | `JARVIS_PASSCODE` | No | Optional passcode to lock the JARVIS UI and `/api/*` behind an HMAC-signed session cookie. |

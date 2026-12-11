@@ -20,17 +20,25 @@ export async function GET(request: Request) {
     configured: imageConfigured(),
     provider: imageProviderName(),
     base: imageBaseUrl(),
-    pinnedModel: process.env.OPENAI_IMAGE_MODEL?.trim() || null,
+    pinnedModel: (process.env.IMAGE_MODEL || process.env.AIMLAPI_IMAGE_MODEL || process.env.OPENAI_IMAGE_MODEL)?.trim() || null,
   };
 
   if (!imageConfigured()) {
-    return Response.json({ ok: false, ...out, error: "OPENAI_API_KEY is not set." });
+    return Response.json({ ok: false, ...out, error: "IMAGE_API_KEY is not set." });
   }
 
   try {
     if (params.get("models") === "1") {
-      const { models } = await listImageModels();
-      return Response.json({ ok: true, ...out, count: models.length, models });
+      const { models, all } = await listImageModels();
+      return Response.json({
+        ok: true,
+        ...out,
+        count: models.length,
+        models,
+        allCount: all.length,
+        // `?models=1&all=1` dumps every id the key can see, for picking a model.
+        ...(params.get("all") === "1" ? { all: all.slice(0, 400) } : {}),
+      });
     }
 
     if (params.get("run") === "1") {
