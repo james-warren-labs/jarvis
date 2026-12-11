@@ -16,7 +16,7 @@ import {
   type GeminiPart,
 } from "@/lib/gemini";
 import { buildSystemPrompt } from "@/lib/prompt";
-import { executeTool, FUNCTION_DECLARATIONS } from "@/lib/tools";
+import { executeTool, toolDeclarations } from "@/lib/tools";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 180;
@@ -222,7 +222,7 @@ export async function POST(req: Request) {
           for await (const ev of streamGemini({
             contents,
             systemInstruction,
-            tools: [{ functionDeclarations: FUNCTION_DECLARATIONS }],
+            tools: [{ functionDeclarations: toolDeclarations() }],
             signal: req.signal,
           })) {
             if (ev.kind === "text") {

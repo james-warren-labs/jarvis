@@ -39,6 +39,7 @@ const SUGGESTIONS = [
   "Add a task: call the dentist tomorrow",
   "Set a timer for 10 minutes",
   "Give me the latest news about AI",
+  "Draw a cyberpunk cat astronaut, neon lighting",
   "Make a 6-slide deck on renewable energy",
   "Open YouTube and search for lo-fi music",
   "Translate “good morning, how are you?” to Hindi, Spanish and French",
@@ -74,6 +75,8 @@ function toolIcon(name: string) {
       return <Timer className={cls} />;
     case "open_website":
       return <ExternalLink className={cls} />;
+    case "create_image":
+      return <ImageIcon className={cls} />;
     case "create_docx":
     case "create_spreadsheet":
     case "create_pptx":

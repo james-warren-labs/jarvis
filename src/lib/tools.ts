@@ -9,6 +9,7 @@ import { buildPdf, pdfFilename } from "@/lib/pdf";
 import { buildCsv, buildWorkbook, type SheetSpec } from "@/lib/sheet";
 import { buildSlides, type SlideSpec } from "@/lib/slides";
 import { generateGemini } from "@/lib/gemini";
+import { generateImage, ImageError, imageConfigured, type ImageSize } from "@/lib/image";
 import { fetchWeather } from "@/lib/weather";
 import { readWebPage } from "@/lib/webReader";
 
@@ -308,6 +309,27 @@ export const FUNCTION_DECLARATIONS = [
         content: { type: "string", description: "Exact file contents. No markdown fences around the whole file. Max ~60000 characters." },
       },
       required: ["filename", "content"],
+    },
+  },
+  {
+    name: "create_image",
+    description:
+      "Generate a picture from a text prompt and deliver it in the chat with an inline preview and a download button. Use it whenever the user asks for an image, picture, photo, drawing, illustration, artwork, poster, logo concept, thumbnail or wallpaper. Write a rich visual prompt: subject, setting, lighting, colour palette, artistic style and composition. Do not just describe the image instead of generating it. A render usually takes 10 to 40 seconds.",
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: {
+          type: "string",
+          description: 'Detailed image description, e.g. "A rain-soaked Nashik street at dusk, neon signs reflecting in puddles, cinematic wide shot, teal and amber palette".',
+        },
+        size: {
+          type: "string",
+          enum: ["square", "portrait", "landscape"],
+          description: "Aspect ratio: square (default), portrait (taller) or landscape (wider).",
+        },
+        filename: { type: "string", description: 'Optional file name without extension, e.g. "nashik-street".' },
+      },
+      required: ["prompt"],
     },
   },
   {
@@ -1023,6 +1045,51 @@ export async function executeTool(
         };
       }
 
+      case "create_image": {
+        const prompt = str(args.prompt);
+        if (!prompt) return fail("Image", "Describe the image you want first.");
+        const sizeArg = str(args.size).toLowerCase();
+        const size: ImageSize =
+          sizeArg === "portrait" || sizeArg === "landscape" || sizeArg === "square" ? sizeArg : "square";
+        try {
+          const { bytes, mimeType, model, waitedMs } = await generateImage(prompt, {
+            signal: ctx.signal,
+            size,
+            timeoutMs: 60_000,
+          });
+          const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+          const fallbackName = prompt.split(/\s+/).slice(0, 6).join(" ");
+          const name = fileSlug(str(args.filename) || fallbackName, ext, "jarvis-image");
+          const seconds = Math.max(1, Math.round(waitedMs / 1000));
+          return {
+            ok: true,
+            label: `Image ready: ${clip(name, 40)}`,
+            result: {
+              delivered: true,
+              file: name,
+              mimeType,
+              bytes: bytes.length,
+              prompt,
+              seconds,
+              model,
+            },
+            file: {
+              name,
+              mimeType,
+              data: Buffer.from(bytes).toString("base64"),
+              bytes: bytes.length,
+              detail: `Generated image · ${model} · ${seconds}s · ${formatBytes(bytes.length)}`,
+            },
+          };
+        } catch (error) {
+          const message =
+            error instanceof ImageError
+              ? error.message
+              : "Image generation failed. Try a shorter, more specific prompt.";
+          return fail("Image", message);
+        }
+      }
+
       case "save_memory": {
         const fact = str(args.fact);
         if (!fact) return fail("Memory", "A fact is required.");
@@ -1149,4 +1216,13 @@ export function formatDuration(totalSeconds: number): string {
   if (m) parts.push(`${m}m`);
   if (s || parts.length === 0) parts.push(`${s}s`);
   return parts.join(" ");
+}
+
+/**
+ * Declarations the model is actually offered. `create_image` is hidden unless an
+ * image key is configured, so the assistant never promises a picture it cannot
+ * render.
+ */
+export function toolDeclarations(): { name: string }[] {
+  return FUNCTION_DECLARATIONS.filter((d) => d.name !== "create_image" || imageConfigured());
 }
