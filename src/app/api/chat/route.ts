@@ -4,7 +4,6 @@ import {
   conversations,
   memories,
   messages,
-  type ImageJob,
   type MessageMeta,
   type SourceLink,
   type ToolChip,
@@ -205,7 +204,6 @@ export async function POST(req: Request) {
       let fullText = "";
       const chips: ToolChip[] = [];
       const sources: SourceLink[] = [];
-      const imageJobs: ImageJob[] = [];
 
       send({ type: "meta", conversationId });
 
@@ -276,10 +274,6 @@ export async function POST(req: Request) {
             send({ type: "tool", ...chip });
 
             if (outcome.file) send({ type: "file", ...outcome.file });
-            if (outcome.imageJob) {
-              imageJobs.push(outcome.imageJob);
-              send({ type: "imageJob", job: outcome.imageJob });
-            }
             if (outcome.action) send({ type: "action", ...outcome.action });
             if (outcome.changed) send({ type: "changed", scope: outcome.changed });
             if (outcome.sources?.length) {
@@ -313,12 +307,10 @@ export async function POST(req: Request) {
       } finally {
         clearInterval(keepalive);
         try {
-          if (fullText.trim() || chips.length || imageJobs.length) {
+          if (fullText.trim() || chips.length) {
             const meta: MessageMeta = {
               ...(chips.length ? { tools: chips } : {}),
               ...(sources.length ? { sources } : {}),
-              // Kept in the database so the render card can resume after a reload.
-              ...(imageJobs.length ? { imageJobs } : {}),
             };
             await db.insert(messages).values({
               conversationId,

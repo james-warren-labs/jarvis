@@ -1,6 +1,6 @@
-import type { ImageJob, SourceLink, ToolChip } from "@/db/schema";
+import type { SourceLink, ToolChip } from "@/db/schema";
 
-export type { ImageJob, SourceLink, ToolChip };
+export type { SourceLink, ToolChip };
 
 export type GeneratedFile = {
   name: string;
@@ -20,8 +20,6 @@ export type ChatMessage = {
   sources?: SourceLink[];
   /** Files JARVIS generated and delivered in this session (not persisted). */
   files?: GeneratedFile[];
-  /** Pictures still being rendered on the Horde; the card resolves itself. */
-  imageJobs?: ImageJob[];
   /** data URL of an image the user attached (session only) */
   image?: string;
   /** non-image attachment badge (session only) */
@@ -114,7 +112,6 @@ export type ChatEvent =
       pages?: number;
       detail?: string;
     }
-  | { type: "imageJob"; job: ImageJob }
   | { type: "keepalive" }
   | { type: "changed"; scope: DataScope }
   | { type: "sources"; sources: SourceLink[] }
