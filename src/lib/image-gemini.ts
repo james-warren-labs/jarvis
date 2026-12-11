@@ -129,7 +129,12 @@ export async function callModel(
     const message = data.error?.message || text.slice(0, 200) || `HTTP ${res.status}`;
     if (res.status === 404) throw new GeminiImageError(`Model ${model} is not available (${message}).`, 404);
     if (res.status === 429) {
-      throw new GeminiImageError("Gemini image generation is rate-limited right now. Try again shortly.", 429);
+      // Free-tier keys commonly have `limit: 0` for image models, which is a
+      // permanent quota, not a transient rate limit — keep the API's words.
+      throw new GeminiImageError(
+        `Gemini image generation is unavailable for this key: ${message.slice(0, 220)}`,
+        429,
+      );
     }
     throw new GeminiImageError(`Gemini image generation failed (${res.status}): ${message}`, res.status);
   }

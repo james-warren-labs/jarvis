@@ -29,6 +29,7 @@ import type {
   ChatEvent,
   ChatMessage,
   DataScope,
+  ImageJob,
   ListenMode,
   TimerItem,
   ToolChip,
@@ -53,7 +54,12 @@ type ApiMessage = {
   id: number;
   role: string;
   content: string;
-  meta: { tools?: ToolChip[]; sources?: SourceLink[]; viaVoice?: boolean } | null;
+  meta: {
+    tools?: ToolChip[];
+    sources?: SourceLink[];
+    imageJobs?: ImageJob[];
+    viaVoice?: boolean;
+  } | null;
 };
 
 const WAKE_RE = /\b(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis|jervis|jarvas|jarves|jar vis)\b[\s,.!?:;-]*/i;
@@ -427,6 +433,11 @@ export default function Jarvis() {
               ],
             }));
             break;
+          case "imageJob":
+            patchBot((m) => ({ ...m, imageJobs: [...(m.imageJobs ?? []), ev.job] }));
+            break;
+          case "keepalive":
+            break;
           case "error":
             patchBot((m) => ({ ...m, error: ev.message }));
             if (shouldSpeak && speaker) speaker.enqueue("I'm afraid I've run into a problem.");
@@ -691,6 +702,7 @@ export default function Jarvis() {
             content: m.content,
             tools: m.meta?.tools,
             sources: m.meta?.sources,
+            imageJobs: m.meta?.imageJobs,
             viaVoice: m.meta?.viaVoice,
           })),
         );

@@ -11,9 +11,12 @@ export async function GET() {
     // `model` is the raw engine id, kept for debugging; `label` is what the UI shows.
     model: primaryModel(),
     label: MODEL_LABEL,
-    // Images run on Gemini (seconds); the Stable Horde stays as a fallback.
+    // Images render on the Stable Horde's shared queue and land in the chat when
+    // ready; Gemini is tried first when the key has image quota.
     image: {
-      provider: geminiImageConfigured() ? "gemini" : "stable-horde",
+      provider: "stable-horde",
+      queue: "async",
+      geminiConfigured: geminiImageConfigured(),
       model: geminiImageConfigured() ? geminiImageModels()[0] : undefined,
       keyConfigured: geminiImageConfigured() || imageConfigured(),
     },

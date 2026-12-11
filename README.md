@@ -28,9 +28,10 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   | `create_spreadsheet` | `.xlsx`, `.csv` | `src/lib/sheet.ts` (`exceljs`) | budgets, marksheets, timetables, trackers, inventories — multi-tab, styled headers, frozen row, autofilter, real numbers |
   | `create_pptx` | `.pptx` | `src/lib/slides.ts` (`pptxgenjs`) | decks: 16:9 cover, section dividers, auto-split bullets, speaker notes, slide numbers |
   | `create_text_file` | `.md` `.txt` `.csv` `.json` `.html` `.svg` `.xml` `.yml` + source code | built-in | code, configs, JSON, HTML pages, Markdown notes |
-  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image-gemini.ts` (Gemini), `src/lib/image.ts` (Horde fallback) | pictures, art, posters, logo concepts, wallpapers — shown inline with a Download button |
+  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image-gemini.ts` (Gemini), `src/lib/image.ts` (Horde fallback) | pictures, art, posters, logo concepts, wallpapers — rendered on the Stable Horde queue and filled into the chat when ready, with a Download button |
 
   Every file arrives as base64 over the existing chat stream, so downloads work on phone and desktop with no storage backend. PDFs use the standard fonts and are Latin/WinAnsi only; the Word, Excel, PowerPoint and text writers are fully Unicode (Hindi, emoji, ₹ all fine).
+- **Queued Image Renders (`create_image` → `src/app/api/image/[id]`)**: the Stable Horde is a crowd-sourced queue, so a render can take minutes. The tool returns the moment the job is queued and the chat streams an `imageJob` event; the card in the transcript shows the live queue position and elapsed time, polls `/api/image/<jobId>` every 6s, and swaps itself for the finished picture with a Download button. Job ids are stored in the message's `meta.imageJobs`, so a reload or a reopened conversation picks the render back up. If the Horde key is out of kudos the job is re-submitted anonymously rather than failing.
 - **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
 - **Installable PWA & Optional Passcode Lock**: Includes a web app manifest, service worker (`public/sw.js`), and optional `JARVIS_PASSCODE` lock screen (`src/proxy.ts`, `src/app/api/auth/route.ts`).
 

@@ -1,6 +1,6 @@
 import { getApiKey } from "@/lib/gemini";
 import { callModel, geminiImageModels, generateGeminiImage } from "@/lib/image-gemini";
-import { hordeDiagnostics, probeCheck, probeCollect, probeSubmit } from "@/lib/image";
+import { hordeDiagnostics, probeSubmit, readHordeJob } from "@/lib/image";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 150;
@@ -98,9 +98,16 @@ export async function GET(request: Request) {
 
     const job = params.get("job");
     if (job) {
-      const check = await probeCheck(job);
-      const collect = params.get("collect") === "1" ? await probeCollect(job) : undefined;
-      return Response.json({ ok: true, stage: "job", id: job, tookMs: Date.now() - started, check, collect });
+      // Same function the chat card polls, so a green probe proves the card works.
+      const state = await readHordeJob(job);
+      const file = state.file ? { name: state.file.name, bytes: state.file.bytes, mimeType: state.file.mimeType, model: state.file.model } : undefined;
+      return Response.json({
+        ok: true,
+        stage: "job",
+        id: job,
+        tookMs: Date.now() - started,
+        state: { ...state, file },
+      });
     }
   } catch (error) {
     return Response.json({

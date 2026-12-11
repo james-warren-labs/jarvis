@@ -1,11 +1,12 @@
 import { and, asc, desc, eq, gt, ilike } from "drizzle-orm";
 import { db, ensureTimersTable } from "@/db";
-import { memories, notes, tasks, timers, type SourceLink } from "@/db/schema";
+import { memories, notes, tasks, timers, type ImageJob, type SourceLink } from "@/db/schema";
 import { evaluate } from "@/lib/calc";
 import { convertCurrency, convertUnit } from "@/lib/convert";
 import { buildDocx } from "@/lib/docx";
 import { fileSlug, formatBytes } from "@/lib/filenames";
-import { generateImage, ImageError, type ImageSize } from "@/lib/image";
+import { ImageError, startHordeJob, type ImageSize } from "@/lib/image";
+import { GeminiImageError, geminiImageConfigured, generateGeminiImage } from "@/lib/image-gemini";
 import { buildPdf, pdfFilename } from "@/lib/pdf";
 import { buildCsv, buildWorkbook, type SheetSpec } from "@/lib/sheet";
 import { buildSlides, type SlideSpec } from "@/lib/slides";
@@ -42,6 +43,8 @@ export type ToolOutcome = {
   changed?: "tasks" | "notes" | "memories";
   sources?: SourceLink[];
   file?: ToolFile;
+  /** A render queued on the Stable Horde; the chat card resolves it by polling. */
+  imageJob?: ImageJob;
 };
 
 /** Function declarations exposed to Gemini. */
@@ -314,7 +317,7 @@ export const FUNCTION_DECLARATIONS = [
   {
     name: "create_image",
     description:
-      'Generate a picture from a text prompt and deliver it in the chat with an inline preview and a download button. Use it whenever the user asks for an image, picture, photo, drawing, illustration, artwork, poster, logo concept, thumbnail or wallpaper. Write a rich visual prompt: subject, setting, lighting, colour palette, artistic style and composition. Do not just describe the image instead of generating it. Generation usually takes 10 to 30 seconds.',
+      'Generate a picture from a text prompt and deliver it in the chat with an inline preview and a download button. Use it whenever the user asks for an image, picture, photo, drawing, illustration, artwork, poster, logo concept, thumbnail or wallpaper. Write a rich visual prompt: subject, setting, lighting, colour palette, artistic style and composition. Do not just describe the image instead of generating it. Generation runs on a shared queue: the picture appears in the chat by itself when it is ready, usually within a few minutes. When the tool returns `queued: true` the render is already running — say so and give the queue position or rough wait, never that it failed.',
     parameters: {
       type: "object",
       properties: {
@@ -1051,44 +1054,71 @@ export async function executeTool(
         const sizeArg = str(args.size).toLowerCase();
         const size: ImageSize =
           sizeArg === "portrait" || sizeArg === "landscape" || sizeArg === "square" ? sizeArg : "square";
+        const fallbackName = prompt.split(/\s+/).slice(0, 6).join(" ");
+        const baseName = str(args.filename) || fallbackName;
+
+        // Fast path: Gemini renders in seconds when the key has image quota.
+        if (geminiImageConfigured()) {
+          try {
+            const rendered = await generateGeminiImage(prompt, {
+              size,
+              signal: ctx.signal,
+              timeoutMs: 30_000,
+            });
+            const ext =
+              rendered.mimeType === "image/png" ? "png" : rendered.mimeType === "image/webp" ? "webp" : "jpg";
+            const name = fileSlug(baseName, ext, "jarvis-image");
+            const seconds = Math.max(1, Math.round(rendered.waitedMs / 1000));
+            return {
+              ok: true,
+              label: `Image ready: ${clip(name, 40)}`,
+              result: { delivered: true, file: name, mimeType: rendered.mimeType, bytes: rendered.bytes.length, prompt, seconds },
+              file: {
+                name,
+                mimeType: rendered.mimeType,
+                data: Buffer.from(rendered.bytes).toString("base64"),
+                bytes: rendered.bytes.length,
+                detail: `Generated image · ${rendered.model} · ${seconds}s · ${formatBytes(rendered.bytes.length)}`,
+              },
+            };
+          } catch (error) {
+            if (error instanceof GeminiImageError && error.status === 499) throw error;
+            if (ctx.signal?.aborted) throw new ImageError("Image generation was cancelled.", 499);
+            // No image quota, rate limit, or a refusal — fall through to the queue.
+          }
+        }
+
+        // Queue it on the Stable Horde and answer immediately: the picture lands
+        // in the transcript on its own, because the queue regularly runs minutes.
         try {
-          const { bytes, mimeType, model, seed, anonymous, waitedMs } = await generateImage(prompt, {
-            signal: ctx.signal,
-            size,
-            timeoutMs: 110_000,
-          });
-          const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
-          const fallbackName = prompt.split(/\s+/).slice(0, 6).join(" ");
-          const name = fileSlug(str(args.filename) || fallbackName, ext, "jarvis-image");
-          const seconds = Math.max(1, Math.round(waitedMs / 1000));
-          const detail = [model, `${seconds}s`, anonymous ? "anonymous queue" : undefined]
-            .filter(Boolean)
-            .join(" · ");
+          const job = await startHordeJob(prompt, size);
+          const name = fileSlug(baseName, "webp", "jarvis-image");
+          const eta =
+            typeof job.waitTime === "number" && job.waitTime > 0
+              ? job.waitTime < 90
+                ? `${Math.max(1, Math.round(job.waitTime / 10) * 10)}s`
+                : `${Math.round(job.waitTime / 60)} min`
+              : undefined;
+          const detail =
+            typeof job.queuePosition === "number" && job.queuePosition > 0
+              ? `Queue position ${job.queuePosition}${eta ? ` · ~${eta}` : ""}`
+              : "Queued";
           return {
             ok: true,
-            label: `Image ready: ${clip(name, 40)}`,
+            label: `Rendering image: ${clip(name, 40)}`,
             result: {
-              delivered: true,
-              file: name,
-              mimeType,
-              bytes: bytes.length,
+              queued: true,
+              delivered: false,
+              jobId: job.id,
               prompt,
-              seconds,
-              ...(model ? { model } : {}),
-              ...(seed ? { seed } : {}),
-              ...(anonymous
-                ? {
-                    note: "Generated on the anonymous queue because HORDE_API_KEY is not set; it works but queues slower.",
-                  }
+              ...(typeof job.queuePosition === "number" ? { queuePosition: job.queuePosition } : {}),
+              ...(typeof job.waitTime === "number" ? { approxWaitSeconds: job.waitTime } : {}),
+              ...(job.anonymous
+                ? { note: "Queued anonymously because this Horde key is out of kudos, so it may take longer." }
                 : {}),
+              note: "The picture is rendering on the Stable Horde's shared queue and appears in the chat by itself when ready. Tell the user it is rendering and roughly how long; do not say it failed.",
             },
-            file: {
-              name,
-              mimeType,
-              data: Buffer.from(bytes).toString("base64"),
-              bytes: bytes.length,
-              detail: `Generated image · ${detail} · ${formatBytes(bytes.length)}`,
-            },
+            imageJob: { jobId: job.id, name, prompt, size, detail },
           };
         } catch (error) {
           const message =

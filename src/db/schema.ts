@@ -21,9 +21,20 @@ export type SourceLink = {
   uri: string;
 };
 
+/** A picture being rendered on the Stable Horde queue, resolved by polling. */
+export type ImageJob = {
+  jobId: string;
+  name: string;
+  prompt: string;
+  size?: "square" | "portrait" | "landscape";
+  /** "Queue position 512 · ~8 min" — refreshed as the queue moves. */
+  detail?: string;
+};
+
 export type MessageMeta = {
   tools?: ToolChip[];
   sources?: SourceLink[];
+  imageJobs?: ImageJob[];
   viaVoice?: boolean;
   hadImage?: boolean;
   hadAttachment?: boolean;

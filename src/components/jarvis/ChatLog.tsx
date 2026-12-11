@@ -30,7 +30,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { formatBytes } from "@/lib/filenames";
-import type { ChatMessage, GeneratedFile, ToolChip } from "@/lib/types";
+import type { ChatMessage, GeneratedFile, ImageJob, ToolChip } from "@/lib/types";
 
 const SUGGESTIONS = [
   "Give me my daily briefing",
@@ -164,6 +164,109 @@ function FileCard({ file }: { file: GeneratedFile }) {
   );
 }
 
+type JobState = {
+  status: "queued" | "done" | "faulted" | "gone" | "error";
+  queuePosition?: number;
+  waitTime?: number;
+  message?: string;
+  file?: { name?: string; data: string; mimeType: string; bytes: number; model?: string };
+};
+
+function queueLine(job: ImageJob, state: JobState): string {
+  if (typeof state.queuePosition === "number" && state.queuePosition > 0) {
+    const wait =
+      typeof state.waitTime === "number" && state.waitTime > 0
+        ? state.waitTime < 90
+          ? `~${Math.max(10, Math.round(state.waitTime / 10) * 10)}s`
+          : `~${Math.round(state.waitTime / 60)} min`
+        : undefined;
+    return `Queue position ${state.queuePosition}${wait ? ` · ${wait}` : ""}`;
+  }
+  return job.detail ? `Rendering · ${job.detail}` : "Rendering on the shared queue";
+}
+
+/**
+ * A picture that is still being rendered on the Stable Horde. Polls until it
+ * lands, then renders exactly the same card a finished file would.
+ */
+function ImageJobCard({ job }: { job: ImageJob }) {
+  const [state, setState] = useState<JobState>({ status: "queued" });
+  const [elapsed, setElapsed] = useState(0);
+  const startedAt = useRef(0);
+
+  useEffect(() => {
+    startedAt.current = Date.now();
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/image/${job.jobId}?name=${encodeURIComponent(job.name)}`, {
+          cache: "no-store",
+        });
+        const data = (await res.json()) as JobState;
+        if (cancelled) return;
+        if (data?.status) setState(data);
+        if (["done", "faulted", "gone", "error"].includes(data?.status ?? "")) return;
+      } catch {
+        // Network hiccup: keep the card and try again.
+      }
+      if (!cancelled) timer = setTimeout(poll, 6000);
+    };
+
+    void poll();
+    const clock = setInterval(
+      () => setElapsed(Math.round((Date.now() - startedAt.current) / 1000)),
+      1000,
+    );
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      clearInterval(clock);
+    };
+  }, [job.jobId, job.name]);
+
+  if (state.status === "done" && state.file) {
+    const file: GeneratedFile = {
+      name: state.file.name || job.name,
+      mimeType: state.file.mimeType,
+      data: state.file.data,
+      bytes: state.file.bytes,
+      detail: `Generated image${state.file.model ? ` · ${state.file.model}` : ""} · ${Math.max(1, elapsed)}s`,
+    };
+    return <FileCard file={file} />;
+  }
+
+  if (state.status === "faulted" || state.status === "gone" || state.status === "error") {
+    return (
+      <div className="mt-2 flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+        <span>{state.message ?? "That render did not come back. Try asking again."}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 rounded-xl border border-cyan-400/25 bg-cyan-400/5 px-3 py-2.5">
+      <div className="flex items-center gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 text-cyan-200">
+          <span className="typing-dot" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm text-cyan-50">{job.name}</span>
+          <span className="block truncate text-[11px] text-cyan-200/60">{queueLine(job, state)}</span>
+        </span>
+        <span className="shrink-0 font-hud text-[11px] tabular-nums text-cyan-300/70">
+          {elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[11px] leading-snug text-cyan-200/45">
+        The picture appears here by itself when the queue reaches it — no need to resend.
+      </p>
+    </div>
+  );
+}
+
 function hostname(uri: string, fallback: string): string {
   try {
     const host = new URL(uri).hostname.replace(/^www\./, "");
@@ -247,6 +350,14 @@ function Bubble({
                 </ReactMarkdown>
               </div>
             )}
+          </div>
+        )}
+
+        {message.imageJobs && message.imageJobs.length > 0 && (
+          <div className="space-y-1">
+            {message.imageJobs.map((job) => (
+              <ImageJobCard key={job.jobId} job={job} />
+            ))}
           </div>
         )}
 
