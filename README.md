@@ -28,10 +28,8 @@ It features a futuristic HUD interface with an animated reactive orb, real-time 
   | `create_spreadsheet` | `.xlsx`, `.csv` | `src/lib/sheet.ts` (`exceljs`) | budgets, marksheets, timetables, trackers, inventories — multi-tab, styled headers, frozen row, autofilter, real numbers |
   | `create_pptx` | `.pptx` | `src/lib/slides.ts` (`pptxgenjs`) | decks: 16:9 cover, section dividers, auto-split bullets, speaker notes, slide numbers |
   | `create_text_file` | `.md` `.txt` `.csv` `.json` `.html` `.svg` `.xml` `.yml` + source code | built-in | code, configs, JSON, HTML pages, Markdown notes |
-  | `create_image` | `.png` / `.jpg` / `.webp` | `src/lib/image-gemini.ts` (Gemini), `src/lib/image.ts` (Horde fallback) | pictures, art, posters, logo concepts, wallpapers — rendered on the Stable Horde queue and filled into the chat when ready, with a Download button |
 
   Every file arrives as base64 over the existing chat stream, so downloads work on phone and desktop with no storage backend. PDFs use the standard fonts and are Latin/WinAnsi only; the Word, Excel, PowerPoint and text writers are fully Unicode (Hindi, emoji, ₹ all fine).
-- **Queued Image Renders (`create_image` → `src/app/api/image/[id]`)**: the Stable Horde is a crowd-sourced queue, so a render can take minutes. The tool returns the moment the job is queued and the chat streams an `imageJob` event; the card in the transcript shows the live queue position and elapsed time, polls `/api/image/<jobId>` every 6s, and swaps itself for the finished picture with a Download button. Job ids are stored in the message's `meta.imageJobs`, so a reload or a reopened conversation picks the render back up. If the Horde key is out of kudos the job is re-submitted anonymously rather than failing.
 - **Share into JARVIS (`src/app/share/page.tsx`, PWA `share_target`)**: Install the app, then share any link or text from another app straight into JARVIS for summarising, saving or acting on.
 - **Installable PWA & Optional Passcode Lock**: Includes a web app manifest, service worker (`public/sw.js`), and optional `JARVIS_PASSCODE` lock screen (`src/proxy.ts`, `src/app/api/auth/route.ts`).
 
@@ -110,8 +108,6 @@ Powered by the server-side Google Gemini REST client (`src/lib/gemini.ts`) with 
 │       ├── docx.ts                # Word (.docx) document writer
 │       ├── filenames.ts           # Download filename slugs + file size formatter
 │       ├── gemini.ts              # Gemini REST streaming & grounded search client
-│       ├── image.ts               # text-to-image entry point + Stable Horde fallback
-│       ├── image-gemini.ts        # Gemini image generation (primary provider)
 │       ├── pdf.ts                 # Dependency-free PDF 1.4 document writer
 │       ├── sheet.ts               # Excel (.xlsx) workbook + CSV writer
 │       ├── slides.ts              # PowerPoint (.pptx) deck writer
@@ -148,8 +144,6 @@ Create a `.env.local` file for local development (see `.env.example`):
 | `DATABASE_URL` | **Yes** | PostgreSQL connection string (e.g. `postgresql://user:pass@host:5432/db?sslmode=require`). |
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) with the Generative Language API enabled. |
 | `GEMINI_MODEL` | No | Override the primary Gemini model (defaults to `gemini-2.5-flash`). |
-| `GEMINI_IMAGE_MODEL` | No | Pins the Gemini image model tried first (default: first of `gemini-3.1-flash-image`, `gemini-2.5-flash-image`, `gemini-3-pro-image` the key can use). Image models need image quota on the key; without it every render goes to the Horde queue. |
-| `HORDE_API_KEY` | No | Stable Horde (stablehorde.net) key for `create_image`. Renders are queued and resolved in the chat when ready; a registered key gets priority (8 kudos per 512x512 render), and when the account is out of kudos the job is re-submitted anonymously. |
 | `GEMINI_TTS_MODEL` | No | Override the Gemini TTS model used for Neural TTS mode (defaults to `gemini-2.5-flash-preview-tts`). |
 | `GEMINI_API_BASE_URL` | No | Override the Gemini REST endpoint base URL (defaults to `https://generativelanguage.googleapis.com/v1beta/models`). |
 | `JARVIS_PASSCODE` | No | Optional passcode to lock the JARVIS UI and `/api/*` behind an HMAC-signed session cookie. |
