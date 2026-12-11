@@ -511,6 +511,13 @@ export async function generateImage(
   }
 }
 
+function extensionFor(mimeType: string): string {
+  if (mimeType === "image/png") return "png";
+  if (mimeType === "image/webp") return "webp";
+  if (mimeType === "image/gif") return "gif";
+  return "jpg";
+}
+
 export type ImageJobState = {
   status: "queued" | "done" | "faulted" | "gone" | "error";
   /** Where the job sits in the Horde queue, and its own estimate. */
@@ -617,12 +624,14 @@ export async function readHordeJob(id: string, name?: string): Promise<ImageJobS
   }
 
   const bytes = await fetchImage(generation);
+  const mimeType = detectMime(bytes);
   return {
     status: "done",
     file: {
-      name,
+      // Workers return webp/jpeg/png at will, so the name follows the bytes.
+      name: name ? `${name.replace(/\.[a-z0-9]+$/i, "")}.${extensionFor(mimeType)}` : undefined,
       data: Buffer.from(bytes).toString("base64"),
-      mimeType: detectMime(bytes),
+      mimeType,
       bytes: bytes.length,
       model: generation.model,
     },
