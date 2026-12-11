@@ -444,8 +444,9 @@ export async function generateImageWithHorde(
 export async function probeSubmit(
   prompt: string,
   extra: Record<string, unknown> = {},
+  anonymous = false,
 ): Promise<string> {
-  return submit(prompt, "square", undefined, extra);
+  return submit(prompt, "square", undefined, extra, anonymous ? ANON_KEY : undefined);
 }
 
 /**
