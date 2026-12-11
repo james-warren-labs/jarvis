@@ -148,8 +148,8 @@ Create a `.env.local` file for local development (see `.env.example`):
 | `DATABASE_URL` | **Yes** | PostgreSQL connection string (e.g. `postgresql://user:pass@host:5432/db?sslmode=require`). |
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) with the Generative Language API enabled. |
 | `GEMINI_MODEL` | No | Override the primary Gemini model (defaults to `gemini-2.5-flash`). |
-| `GEMINI_IMAGE_MODEL` | No | Pins the Gemini image model (default: first of `gemini-3.1-flash-image`, `gemini-2.5-flash-image`, `gemini-3-pro-image` the key can use). |
-| `HORDE_API_KEY` | No | Optional Stable Horde (stablehorde.net) fallback for `create_image`. Its queue is crowd-sourced and can run into minutes, so Gemini is preferred. |
+| `GEMINI_IMAGE_MODEL` | No | Pins the Gemini image model tried first (default: first of `gemini-3.1-flash-image`, `gemini-2.5-flash-image`, `gemini-3-pro-image` the key can use). Image models need image quota on the key; without it every render goes to the Horde queue. |
+| `HORDE_API_KEY` | No | Stable Horde (stablehorde.net) key for `create_image`. Renders are queued and resolved in the chat when ready; a registered key gets priority (8 kudos per 512x512 render), and when the account is out of kudos the job is re-submitted anonymously. |
 | `GEMINI_TTS_MODEL` | No | Override the Gemini TTS model used for Neural TTS mode (defaults to `gemini-2.5-flash-preview-tts`). |
 | `GEMINI_API_BASE_URL` | No | Override the Gemini REST endpoint base URL (defaults to `https://generativelanguage.googleapis.com/v1beta/models`). |
 | `JARVIS_PASSCODE` | No | Optional passcode to lock the JARVIS UI and `/api/*` behind an HMAC-signed session cookie. |
